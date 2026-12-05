@@ -1,0 +1,33 @@
+# Dependencies & Build
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment
+.env
+.env.local
+
+# Local runtime & binaries
+bin/
+data/
+outputs/
+uploads/
+.tmp-skills/
+.tmp/
+
+# Media & Logs
+*.log
+*.mp4
+*.mov
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.wav
+*.mp3
+*.safetensors
+
+# OS
+.DS_Store
+Thumbs.db
