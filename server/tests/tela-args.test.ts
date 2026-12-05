@@ -23,7 +23,7 @@ describe('render arguments', () => {
     const argv = args({ negativePrompt: 'avoid noise' });
     expect(values(argv, '--prompt')).toEqual([`@${files.promptFile}`]);
     expect(values(argv, '--prompt-neg')).toEqual([`@${files.negativePromptFile}`]);
-    expect(values(argv, '--preview')).toEqual(['off']);
+    expect(values(argv, '--preview')).toEqual(['on']);
     expect(values(argv, '--vram-budget')).toEqual(['16gb']);
     expect(values(argv, '--size')).toEqual(['640x384']);
     expect(argv).not.toContain(base.prompt);

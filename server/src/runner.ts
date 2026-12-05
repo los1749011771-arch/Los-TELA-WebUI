@@ -6,12 +6,15 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensureTelaModelsBridge } from './bridge.js';
 import { errorMessage, isObject } from './config.js';
+import { createPreviewStream, rgbPreview } from './preview-stream.js';
 import { modelCategories, scanModels } from './scanner.js';
 import { buildRenderArgs } from './tela-args.js';
 import { writableStoragePath } from './storage.js';
 import type { Config, DoctorResponse, JobRecord, SseEvent } from './types.js';
 
-type RunnerEvent = Extract<SseEvent, { type: 'log' | 'progress' }>;
+type RunnerEvent = Extract<SseEvent, { type: 'log' | 'progress' | 'preview' }>;
+type Progress = Extract<RunnerEvent, { type: 'progress' }>['data'];
+type PreviewListener = (preview: Extract<RunnerEvent, { type: 'preview' }>['data']) => void;
 type LogStream = 'stdout' | 'stderr';
 type LineListener = (line: string, stream: LogStream) => void;
 
@@ -20,12 +23,23 @@ interface ProcessResult {
   exitSignal: NodeJS.Signals | null;
 }
 
-function runProcess(command: string, args: string[], signal: AbortSignal, onLine: LineListener): Promise<ProcessResult> {
+function runProcess(
+  command: string, args: string[], signal: AbortSignal, onLine: LineListener, onPreview?: PreviewListener,
+): Promise<ProcessResult> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, {
+      shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      env: onPreview ? { ...process.env, TELA_PREVIEW_PROTO: 'kitty' } : process.env,
+    });
     createInterface({ input: child.stdout }).on('line', line => onLine(line, 'stdout'));
-    createInterface({ input: child.stderr }).on('line', line => onLine(line, 'stderr'));
+    if (onPreview) {
+      const stderr = createPreviewStream(line => onLine(line, 'stderr'), onPreview);
+      child.stderr.on('data', stderr.write);
+      child.stderr.once('end', stderr.end);
+    } else {
+      createInterface({ input: child.stderr }).on('line', line => onLine(line, 'stderr'));
+    }
     let spawnError: Error | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     const kill = () => {
@@ -63,34 +77,80 @@ export async function getTelaVersion(config: Config): Promise<string | null> {
   }
 }
 
-export function parseProgress(line: string): Extract<RunnerEvent, { type: 'progress' }>['data'] | undefined {
-  const step = line.match(/\b(?:dit[ _-]+)?step\s*[:=]?\s*(\d+)\s*(?:\/|of)\s*(\d+)/i);
-  if (step) {
-    const current = Number(step[1]);
-    const total = Number(step[2]);
-    if (total > 0 && current <= total) return { progress: Math.min(99, Math.round(current / total * 100)), step: current, total };
+const renderStages = [
+  [/\b(?:evicted\s+text_encoder|dit_stream)\b/i, 10, 'Preparing diffusion'],
+  [/\b(?:vae-decode|video_vae)\b/i, 93, 'Decoding output'],
+  [/\bmux\b/i, 97, 'Writing output'],
+  [/\b(?:text[-_]encoder|text_weights)\b/i, 7, 'Encoding prompt'],
+  [/\b(?:dit_load|sfumato\s*-\s*tela)\b/i, 4, 'Loading model'],
+] as const;
+
+export function parseProgress(line: string): Progress | undefined {
+  const windowStep = line.match(/\bwindow=(\d+)\/(\d+)\s+step=(\d+)\/(\d+)\b/i);
+  if (windowStep) {
+    const window = Number(windowStep[1]);
+    const totalWindows = Number(windowStep[2]);
+    const step = Number(windowStep[3]);
+    const total = Number(windowStep[4]);
+    if (![window, totalWindows, step, total].every(Number.isSafeInteger) ||
+        window < 1 || window > totalWindows || total < 1 || step > total) return;
+    const fraction = ((window - 1) * total + step) / (totalWindows * total);
+    const stage = totalWindows > 1 ? `Window ${window}/${totalWindows} · Step ${step}/${total}` : `Step ${step}/${total}`;
+    return { progress: Math.round(10 + 80 * fraction), step, total, window, totalWindows, stage };
   }
-  const percent = line.match(/\b(\d{1,3}(?:\.\d+)?)\s*%/);
-  if (percent && Number(percent[1]) <= 100) return { progress: Math.min(99, Math.round(Number(percent[1]))) };
+  const singleStep = line.match(/\b(?:dit[ _-]+)?step\s*[:=]?\s*(\d+)\s*(?:\/|of)\s*(\d+)\b/i);
+  if (singleStep) {
+    const step = Number(singleStep[1]);
+    const total = Number(singleStep[2]);
+    if (Number.isSafeInteger(step) && Number.isSafeInteger(total) && total > 0 && step <= total) {
+      return { progress: Math.round(10 + 80 * step / total), step, total, stage: `Step ${step}/${total}` };
+    }
+    return;
+  }
+  for (const [pattern, progress, stage] of renderStages) {
+    if (pattern.test(line)) return { progress, stage };
+  }
+}
+
+function mockPreview(width: number, height: number, fraction: number) {
+  const scale = 160 / Math.max(width, height);
+  const previewWidth = Math.max(1, Math.round(width * scale));
+  const previewHeight = Math.max(1, Math.round(height * scale));
+  const rgb = Buffer.alloc(previewWidth * previewHeight * 3);
+  const bars = [0xbfbfbf, 0xbfbf00, 0x00bfbf, 0x00bf00, 0xbf00bf, 0xbf0000, 0x0000bf];
+  for (let y = 0; y < previewHeight; y++) {
+    for (let x = 0; x < previewWidth; x++) {
+      const column = Math.floor(x * bars.length / previewWidth);
+      const color = bars[y < previewHeight * 0.75 ? column : bars.length - 1 - column] ?? 0;
+      const noise = ((x * 31 + y * 17) % 64 - 32) * (1 - fraction);
+      const offset = (y * previewWidth + x) * 3;
+      rgb[offset] = Math.max(0, (color >> 16) + noise);
+      rgb[offset + 1] = Math.max(0, ((color >> 8) & 255) + noise);
+      rgb[offset + 2] = Math.max(0, (color & 255) + noise);
+    }
+  }
+  return rgbPreview(rgb, previewWidth, previewHeight);
 }
 
 async function runMock(job: JobRecord, signal: AbortSignal, emit: (event: RunnerEvent) => void, log: LineListener): Promise<void> {
   const { width, height, frames, mode, steps = 8, crf = 18, pixFmt = 'yuv420p' } = job.request;
-  const stage = async (line: string, progress: number, step?: number) => {
+  const stage = async (line: string, step?: number) => {
     signal.throwIfAborted();
     log(line, 'stdout');
-    emit({ type: 'progress', data: { progress, step, total: step === undefined ? undefined : steps } });
+    const progress = parseProgress(line);
+    if (progress) emit({ type: 'progress', data: progress });
+    if (step !== undefined) emit({ type: 'preview', data: mockPreview(width, height, step / steps) });
     await delay(65, undefined, { signal });
   };
-  await stage('[init] Mock render', 3);
-  await stage('[text-encoder] Encoding prompt', 12);
+  await stage('[init] sfumato - tela mock render');
+  await stage('[text-encoder] Encoding prompt');
   const updates = Math.min(steps, 24);
   for (let index = 0; index < updates; index++) {
     const step = updates === 1 ? 1 : 1 + Math.round(index * (steps - 1) / (updates - 1));
-    await stage(`[dit-step ${step}/${steps}] Sampling`, 12 + Math.round(72 * step / steps), step);
+    await stage(`[dit-step ${step}/${steps}] Sampling`, step);
   }
-  await stage('[vae-decode] Decoding output', 91);
-  await stage('[mux] Writing output', 96);
+  await stage('[vae-decode] Decoding output');
+  await stage('[mux] Writing output');
   const input = `testsrc2=size=${width}x${height}:rate=24`;
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-n', '-f', 'lavfi', '-i', input];
   if (mode === 'H3-Image') {
@@ -143,6 +203,8 @@ export async function runRender(
       const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile });
       let lastStderr = '';
       let lastErrorStderr = '';
+      let lastProgress = job.progress;
+      let windowedDiffusion = false;
       const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
         log(line, stream);
         if (stream === 'stderr') {
@@ -151,8 +213,13 @@ export async function runRender(
           if (/tela:|error/i.test(detail)) lastErrorStderr = detail;
         }
         const progress = parseProgress(line);
-        if (progress) emit({ type: 'progress', data: progress });
-      });
+        if (!progress) return;
+        if ((progress.totalWindows ?? 0) > 1) windowedDiffusion = true;
+        if (windowedDiffusion && progress.step !== undefined && progress.window === undefined) return;
+        if (progress.progress < lastProgress) return;
+        lastProgress = progress.progress;
+        emit({ type: 'progress', data: progress });
+      }, data => emit({ type: 'preview', data }));
       if (result.code !== 0) {
         const detail = lastErrorStderr || lastStderr;
         const message = `Tela exited with ${result.code ?? result.exitSignal}`;

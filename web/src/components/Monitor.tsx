@@ -9,6 +9,7 @@ export const isActive = (job: JobRecord) => job.status === 'queued' || job.statu
 
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const durationFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const errorLog = /\b(?:error|failed|fatal|illegal byte sequence|no tensor|not found|unknown option|exception|out of memory)\b|^tela:(?!\s*\[?perf)/i;
 
 export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, onDelete }: {
   job?: JobRecord; jobs: JobRecord[]; stream: Stream; width: number; height: number; loaded: boolean;
@@ -40,6 +41,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
 
   const image = job?.request.mode === 'H3-Image';
   const output = job?.status === 'completed' ? job.outputUrl : undefined;
+  const preview = running ? stream.preview : undefined;
   const progress = stream.progress?.progress ?? job?.progress ?? 0;
   const lastLog = stream.logs.at(-1)?.line;
   const stage = lastLog?.match(/^\[([^\]]+)\]/)?.[1];
@@ -60,7 +62,11 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
           : <video key={job.id} className="output-media" src={output} controls loop playsInline preload="metadata"
               aria-label={`Generated video: ${job.request.prompt}`}
               onError={() => setMediaError(job.id)} onLoadedMetadata={event => setMediaDuration({ id: job.id, seconds: event.currentTarget.duration })} />
-      ) : <div className="stage-guide" style={{ '--guide-ratio': dimension.width / dimension.height } as CSSProperties}>
+      ) : preview ? <>
+        <img className="output-media live-preview" src={preview.dataUrl} width={preview.width} height={preview.height}
+          alt="Denoising preview of the current render" />
+        <span className="live-preview-label">Live preview</span>
+      </> : <div className="stage-guide" style={{ '--guide-ratio': dimension.width / dimension.height } as CSSProperties}>
         <i className="corner tl" /><i className="corner tr" /><i className="corner bl" /><i className="corner br" />
         <div className="guide-caption">
           <span className="crosshair" aria-hidden="true" />
@@ -69,9 +75,8 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
       </div>}</div>
       {running && <div className="render-progress">
         <div className="section-head" role="status">
-          <span>{stream.progress?.step !== undefined && stream.progress.total !== undefined
-            ? `Step ${stream.progress.step} / ${stream.progress.total}`
-            : stage ?? (job?.status === 'queued' ? 'Waiting for engine' : 'Starting engine')}</span>
+          <span className="mono">{stream.progress?.stage ?? stage ??
+            (job?.status === 'queued' ? 'Waiting for engine' : 'Starting engine')}</span>
           <span className="mono">{progress}%</span>
         </div>
         <progress value={progress} max={100} aria-label="Render progress" />
@@ -99,7 +104,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
       <div className="terminal" ref={terminal} tabIndex={0} aria-label="Render log"
         onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
         {stream.logs.length ? stream.logs.map((entry, index) =>
-          <div className={entry.stream === 'stderr' ? 'stderr' : ''} key={index}>{entry.line}</div>)
+          <div className={errorLog.test(entry.line) ? 'log-error' : undefined} key={index}>{entry.line}</div>)
           : <p className="muted">{running ? 'Waiting for log output…' : 'No log output for this render.'}</p>}
       </div>
       <label className="log-follow"><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> Follow log</label>

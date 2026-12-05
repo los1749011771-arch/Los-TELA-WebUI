@@ -100,7 +100,8 @@ export interface JobRecord {
 
 export type SseEvent =
   | { type: 'log'; data: { line: string; stream: 'stdout' | 'stderr' } }
-  | { type: 'progress'; data: { progress: number; step?: number; total?: number } }
+  | { type: 'progress'; data: { progress: number; step?: number; total?: number; window?: number; totalWindows?: number; stage?: string } }
+  | { type: 'preview'; data: { dataUrl: string; width: number; height: number } }
   | { type: 'status' | 'done'; data: { job: JobRecord } }
   | { type: 'error'; data: { message: string; job: JobRecord } };
 

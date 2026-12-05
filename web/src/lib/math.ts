@@ -33,7 +33,7 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
     if (value !== undefined) command.push(key, quote(value));
   };
   flag('--models', config?.modelsDir);
-  flag('--preview', 'off');
+  flag('--preview', 'on');
   flag('--prompt', request.prompt);
   if (request.negativePrompt) flag('--prompt-neg', request.negativePrompt);
   flag('--size', `${request.width}x${request.height}`);

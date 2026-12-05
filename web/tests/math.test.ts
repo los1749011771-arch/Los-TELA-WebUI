@@ -40,7 +40,7 @@ describe('CLI preview', () => {
     expect(preview).toContain('--quant dit=nvfp4');
     expect(preview).toContain('--lora none');
     expect(preview).toContain('--vram-budget 16gb');
-    expect(preview).toContain('--preview off');
+    expect(preview).toContain('--preview on');
     expect(buildCliPreview({ ...request, quant: 'auto' })).not.toContain('--quant');
   });
 

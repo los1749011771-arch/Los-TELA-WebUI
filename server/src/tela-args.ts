@@ -135,7 +135,7 @@ export interface RenderFiles {
 export function buildRenderArgs(value: unknown, config: Config, files: RenderFiles): string[] {
   const request = validateRenderRequest(value);
   const args = [
-    'render', '--models', config.modelsDir, '--preview', 'off',
+    'render', '--models', config.modelsDir, '--preview', 'on',
     '--prompt', `@${files.promptFile}`, '--size', `${request.width}x${request.height}`,
     '--frames', String(request.frames), '--seed', String(request.seed ?? -1),
     '--vram-budget', request.vramBudget ?? config.defaultVramBudget,

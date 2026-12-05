@@ -44,7 +44,7 @@ function json(method: string, body: unknown): RequestInit {
 }
 
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
-const eventTypes = ['log', 'progress', 'status', 'done', 'error'] as const;
+const eventTypes = ['log', 'progress', 'preview', 'status', 'done', 'error'] as const satisfies readonly SseEvent['type'][];
 
 export const api = {
   health: () => request<Health>('/health'),

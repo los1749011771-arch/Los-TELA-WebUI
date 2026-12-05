@@ -12,6 +12,12 @@ export function isTerminal(job: JobRecord): boolean {
 }
 
 type Subscriber = (event: SseEvent) => void;
+type ActiveJob = {
+  id: string;
+  controller: AbortController;
+  latestPreview?: Extract<SseEvent, { type: 'preview' }>;
+  latestProgress?: Extract<SseEvent, { type: 'progress' }>;
+};
 const logLimit = 300;
 
 function storedJob(value: unknown): value is JobRecord {
@@ -33,7 +39,7 @@ export class JobQueue {
   private readonly queued = new Map<string, Config>();
   private readonly listeners = new Map<string, Set<Subscriber>>();
   private readonly logs = new Map<string, SseEvent[]>();
-  private active?: { id: string; controller: AbortController };
+  private active?: ActiveJob;
   private worker?: Promise<void>;
   private pending: Promise<unknown> = Promise.resolve();
   private closing = false;
@@ -115,11 +121,14 @@ export class JobQueue {
     if (!job) return () => {};
     listener({ type: 'status', data: { job } });
     for (const log of this.logs.get(id) ?? []) listener(log);
-    if (job.progress) listener({ type: 'progress', data: { progress: job.progress } });
+    const active = this.active?.id === id ? this.active : undefined;
+    if (active?.latestProgress) listener(active.latestProgress);
+    else if (job.progress) listener({ type: 'progress', data: { progress: job.progress } });
     if (isTerminal(job)) {
       listener(this.finalEvent(job));
       return () => {};
     }
+    if (active?.latestPreview) listener(active.latestPreview);
     const subscribers = this.listeners.get(id) ?? new Set<Subscriber>();
     this.listeners.set(id, subscribers);
     subscribers.add(listener);
@@ -161,7 +170,7 @@ export class JobQueue {
         const entry = this.queued.entries().next().value;
         if (!entry || this.closing) return undefined;
         const [id, config] = entry;
-        const active = { id, controller: new AbortController() };
+        const active: ActiveJob = { id, controller: new AbortController() };
         this.queued.delete(id);
         this.active = active;
         const current = this.records.get(id);
@@ -182,17 +191,20 @@ export class JobQueue {
           return { failed: true } as const;
         }
         this.publish(id, { type: 'status', data: { job: { ...job } } });
-        return { job, config, signal: active.controller.signal };
+        return { job, config, active };
       });
       if (!next) return;
       if ('failed' in next) continue;
-      const { job, config, signal } = next;
+      const { job, config, active } = next;
+      const { signal } = active.controller;
       let failure: string | undefined;
       try {
         await runRender(config, job, signal, event => {
           if (event.type === 'progress') {
-            if (event.data.progress < job.progress) return;
             job.progress = event.data.progress;
+            active.latestProgress = event;
+          } else if (event.type === 'preview') {
+            active.latestPreview = event;
           }
           this.publish(job.id, event);
         });

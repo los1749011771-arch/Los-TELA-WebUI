@@ -330,6 +330,7 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 }
 .stage:has(.render-progress) { grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
 .stage-view {
+  position: relative;
   display: grid;
   place-items: center;
   align-self: stretch;
@@ -359,6 +360,18 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .crosshair::before { width: 18px; height: 1px; top: 8px; }
 .crosshair::after { width: 1px; height: 18px; left: 8px; }
 .output-media { display: block; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; width: auto; height: auto; object-fit: contain; }
+.live-preview { width: 100%; height: 100%; }
+.live-preview-label {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
 .render-progress { width: min(100%, 690px); display: grid; gap: 4px; font-size: 12px; }
 progress { width: 100%; height: 5px; accent-color: var(--accent-primary); }
 progress::-webkit-progress-bar { background: var(--bg-surface-hover); }
@@ -385,12 +398,13 @@ progress::-webkit-progress-value { background: var(--accent-primary); }
   border-radius: var(--radius-md);
   padding: 8px;
   background: var(--bg-canvas);
+  color: var(--text-primary);
   font: 12px/1.5 var(--font-mono);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   overscroll-behavior: contain;
 }
-.stderr { color: #FCA5A5; }
+.log-error { color: var(--accent-danger); }
 .log-follow { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 5px 0; color: var(--text-secondary); font-size: 12px; }
 .history {
   display: flex;
