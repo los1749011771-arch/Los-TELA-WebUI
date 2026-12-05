@@ -9,6 +9,29 @@ const kittyEnd = '\x1b\\';
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const maxImageBytes = 32 * 1024 * 1024;
 const maxPayloadLength = Math.ceil(maxImageBytes / 3) * 4;
+const ansiControl = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const ansiPixel = /\x1b\[38;2;(\d{1,3});(\d{1,3});(\d{1,3})m\x1b\[48;2;(\d{1,3});(\d{1,3});(\d{1,3})m▀/gy;
+const ansiStatus = /^(?:step\s+\d+\/\d+|encode|decode|done(?:\s+\d+\/\d+)?)(?=\s|$)/i;
+
+function readAnsiRow(line: string) {
+  if (!line.includes('▀')) return;
+  const upper: number[] = [];
+  const lower: number[] = [];
+  let end = 0;
+  const start = line.indexOf('\x1b[38;2;');
+  if (start < 0 || line.slice(0, start).replace(ansiControl, '').trim()) return;
+  ansiPixel.lastIndex = start;
+  for (let pixel = ansiPixel.exec(line); pixel; pixel = ansiPixel.exec(line)) {
+    const rgb = pixel.slice(1).map(Number);
+    if (rgb.some(channel => channel > 255)) return;
+    upper.push(rgb[0]!, rgb[1]!, rgb[2]!);
+    lower.push(rgb[3]!, rgb[4]!, rgb[5]!);
+    end = ansiPixel.lastIndex;
+  }
+  if (!end || line.indexOf('▀', end) !== -1) return;
+  const status = line.slice(end).replace(ansiControl, '').trim().match(ansiStatus)?.[0];
+  return { rgb: Buffer.concat([Buffer.from(upper), Buffer.from(lower)]), status };
+}
 
 function pngChunk(type: string, data: Buffer): Buffer {
   const chunk = Buffer.alloc(12 + data.length);
@@ -72,9 +95,46 @@ export function createPreviewStream(onLine: (line: string) => void, onPreview: (
   let transfer: Transfer | undefined;
   let discarding = false;
   let kittySearchFrom = kittyStart.length;
+  let ansiRows: Buffer[] = [];
+  let ansiFrameStatus: string | undefined;
+  let lastAnsiStatus: string | undefined;
+  let lastAnsiFrame: { width: number; rgb: Buffer } | undefined;
+
+  function emitAnsiFrame(expectedRows = ansiRows.length) {
+    const rows = ansiRows;
+    const status = ansiFrameStatus;
+    ansiRows = [];
+    ansiFrameStatus = undefined;
+    if (!rows.length || rows.length !== expectedRows) return;
+    if (status && status !== lastAnsiStatus) {
+      lastAnsiStatus = status;
+      onLine(status);
+    }
+    const width = rows[0]!.length / 6;
+    const rgb = Buffer.concat(rows);
+    const duplicate = lastAnsiFrame?.width === width && lastAnsiFrame.rgb.equals(rgb);
+    lastAnsiFrame = { width, rgb };
+    // Tela redraws the same pixels as its timer advances and shows a placeholder during prompt encoding.
+    if (!duplicate && status !== 'encode') onPreview(rgbPreview(rgb, width, rows.length * 2));
+  }
 
   function emitLine() {
-    if (line.trim()) onLine(line);
+    const row = readAnsiRow(line);
+    if (row) {
+      if ((ansiRows.length && row.rgb.length !== ansiRows[0]!.length) ||
+          (ansiRows.length + 1) * row.rgb.length > maxImageBytes) {
+        ansiRows = [];
+        ansiFrameStatus = undefined;
+      }
+      if (row.rgb.length <= maxImageBytes) ansiRows.push(row.rgb);
+      ansiFrameStatus = row.status ?? ansiFrameStatus;
+    } else {
+      const clean = line.replace(ansiControl, '');
+      if (clean.trim() && !/^\s*▀+\s*$/.test(clean)) {
+        emitAnsiFrame();
+        onLine(clean);
+      }
+    }
     line = '';
   }
 
@@ -139,8 +199,12 @@ export function createPreviewStream(onLine: (line: string) => void, onPreview: (
         pending = pending.slice(1);
       } else {
         const csi = /^\x1b\[[0-?]*[ -/]*[@-~]/.exec(pending);
-        if (csi) pending = pending.slice(csi[0].length);
-        else if (kittyStart.startsWith(pending) || /^\x1b\[[0-?]*[ -/]*$/.test(pending)) return;
+        if (csi) {
+          const cursorUp = /^\x1b\[(\d+)A$/.exec(csi[0]);
+          if (cursorUp) emitAnsiFrame(Number(cursorUp[1]));
+          else line += csi[0];
+          pending = pending.slice(csi[0].length);
+        } else if (kittyStart.startsWith(pending) || /^\x1b\[[0-?]*[ -/]*$/.test(pending)) return;
         else pending = pending.slice(1);
       }
     }
@@ -151,6 +215,7 @@ export function createPreviewStream(onLine: (line: string) => void, onPreview: (
     end() {
       consume(decoder.end());
       emitLine();
+      emitAnsiFrame();
     },
   };
 }

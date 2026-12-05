@@ -30,7 +30,7 @@ function runProcess(
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: onPreview ? { ...process.env, TELA_PREVIEW_PROTO: 'kitty' } : process.env,
+      env: onPreview ? { ...process.env, TELA_PREVIEW_PROTO: 'ansi' } : process.env,
     });
     createInterface({ input: child.stdout }).on('line', line => onLine(line, 'stdout'));
     if (onPreview) {
@@ -79,9 +79,9 @@ export async function getTelaVersion(config: Config): Promise<string | null> {
 
 const renderStages = [
   [/\b(?:evicted\s+text_encoder|dit_stream)\b/i, 10, 'Preparing diffusion'],
-  [/\b(?:vae-decode|video_vae)\b/i, 93, 'Decoding output'],
+  [/^decode$|\b(?:vae-decode|video_vae)\b/i, 93, 'Decoding output'],
   [/\bmux\b/i, 97, 'Writing output'],
-  [/\b(?:text[-_]encoder|text_weights)\b/i, 7, 'Encoding prompt'],
+  [/^encode$|\b(?:text[-_]encoder|text_weights)\b/i, 7, 'Encoding prompt'],
   [/\b(?:dit_load|sfumato\s*-\s*tela)\b/i, 4, 'Loading model'],
 ] as const;
 

@@ -1,7 +1,7 @@
 import type { Config, RenderMode, RenderRequest } from '../api/client';
 
 export const aspects = ['16:9', '9:16', '1:1', '21:9'] as const;
-export const megapixels = ['0.5', '0.75', '0.92', '1.0', '1.5'] as const;
+export const megapixels = ['0.5', '0.75', '0.92', '1.0', '1.5', '2.0'] as const;
 export type Aspect = typeof aspects[number];
 
 export function computeGridDimensions(aspect: Aspect, megapixels: number) {

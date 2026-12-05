@@ -3,6 +3,10 @@ import { alignFrames, aspects, buildCliPreview, computeGridDimensions, framesToS
 import type { RenderRequest } from '../src/api/client';
 
 describe('resolution', () => {
+  it('offers megapixel presets from 0.5 through 2.0 MP', () => {
+    expect(megapixels).toEqual(['0.5', '0.75', '0.92', '1.0', '1.5', '2.0']);
+  });
+
   it('snaps each aspect and megapixel preset to the 32px grid', () => {
     for (const aspect of aspects) {
       for (const mp of megapixels) {
@@ -11,10 +15,14 @@ describe('resolution', () => {
         expect(height).toBeGreaterThan(0);
         expect(width % 32).toBe(0);
         expect(height % 32).toBe(0);
-        expect(Math.abs(width * height / 1_000_000 - Number(mp))).toBeLessThan(0.06);
+        // Rounding to the nearest 32px can shift each dimension by up to 16px.
+        const targetArea = Number(mp) * 1_000_000;
+        expect(targetArea).toBeGreaterThanOrEqual((width - 16) * (height - 16));
+        expect(targetArea).toBeLessThanOrEqual((width + 16) * (height + 16));
       }
     }
     expect(computeGridDimensions('16:9', 0.92)).toEqual({ width: 1280, height: 704 });
+    expect(computeGridDimensions('16:9', 2.0)).toEqual({ width: 1888, height: 1056 });
   });
 });
 
