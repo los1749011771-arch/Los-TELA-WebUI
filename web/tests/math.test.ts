@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { alignFrames, aspects, buildCliPreview, computeGridDimensions, framesToSeconds, megapixels, secondsToAlignedFrames } from '../src/lib/math';
+import type { RenderRequest } from '../src/api/client';
+
+describe('resolution', () => {
+  it('snaps each aspect and megapixel preset to the 32px grid', () => {
+    for (const aspect of aspects) {
+      for (const mp of megapixels) {
+        const { width, height } = computeGridDimensions(aspect, Number(mp));
+        expect(width).toBeGreaterThan(0);
+        expect(height).toBeGreaterThan(0);
+        expect(width % 32).toBe(0);
+        expect(height % 32).toBe(0);
+        expect(Math.abs(width * height / 1_000_000 - Number(mp))).toBeLessThan(0.06);
+      }
+    }
+    expect(computeGridDimensions('16:9', 0.92)).toEqual({ width: 1280, height: 704 });
+  });
+});
+
+describe('frame cadence', () => {
+  it('selects the nearest valid frame count', () => {
+    expect([0, 13, 14, 30, 31, 120].map(n => alignFrames(n))).toEqual([5, 5, 22, 22, 39, 124]);
+    expect(alignFrames(124, 'H3-Image')).toBe(1);
+  });
+
+  it('round-trips aligned durations and accepts a custom frame rate', () => {
+    expect(secondsToAlignedFrames(framesToSeconds(107))).toBe(107);
+    expect(secondsToAlignedFrames(5, 25)).toBe(124);
+    expect(secondsToAlignedFrames(5, 24, 'H3-Image')).toBe(1);
+  });
+});
+
+describe('CLI preview', () => {
+  const request: RenderRequest = { mode: 'T2VA', prompt: "It's a test", width: 1280, height: 704, frames: 124 };
+
+  it('formats quantization, clearing LoRAs and preview defaults', () => {
+    const preview = buildCliPreview({ ...request, quant: 'dit=nvfp4' });
+    expect(preview).toContain("--prompt 'It''s a test'");
+    expect(preview).toContain('--quant dit=nvfp4');
+    expect(preview).toContain('--lora none');
+    expect(preview).toContain('--vram-budget 16gb');
+    expect(preview).toContain('--preview off');
+    expect(buildCliPreview({ ...request, quant: 'auto' })).not.toContain('--quant');
+  });
+
+  it('formats absolute LoRA paths and image output', () => {
+    const preview = buildCliPreview({
+      ...request, mode: 'H3-Image', loras: [{ absPath: 'E:\\H3 Models\\style.safetensors', strength: 0.75, mode: 'ref' }],
+    });
+    expect(preview).toContain("--lora 'E:\\H3 Models\\style.safetensors:0.75:ref'");
+    expect(preview).toContain('--frames 1');
+    expect(preview).toContain('-o render.png');
+  });
+});

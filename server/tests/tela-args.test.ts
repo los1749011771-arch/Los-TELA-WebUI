@@ -1,0 +1,85 @@
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { defaultConfig } from '../src/config.js';
+import { buildRenderArgs, validateRenderRequest } from '../src/tela-args.js';
+import type { RenderRequest } from '../src/types.js';
+
+const base: RenderRequest = {
+  mode: 'T2VA', prompt: 'A "quoted" description\nwith a second line', width: 640, height: 384, frames: 22,
+};
+const files = {
+  outputPath: resolve('out.mp4'), promptFile: resolve('prompt file.txt'), negativePromptFile: resolve('negative.txt'),
+};
+const image = resolve('first frame.png');
+const audio = resolve('audio.wav');
+const args = (patch: Record<string, unknown> = {}) => buildRenderArgs({ ...base, ...patch }, defaultConfig, files);
+
+function values(argv: string[], flag: string): (string | undefined)[] {
+  return argv.flatMap((value, index) => value === flag ? [argv[index + 1]] : []);
+}
+
+describe('render arguments', () => {
+  it('uses prompt files and v0.4.10 flags with the configured VRAM default', () => {
+    const argv = args({ negativePrompt: 'avoid noise' });
+    expect(values(argv, '--prompt')).toEqual([`@${files.promptFile}`]);
+    expect(values(argv, '--prompt-neg')).toEqual([`@${files.negativePromptFile}`]);
+    expect(values(argv, '--preview')).toEqual(['off']);
+    expect(values(argv, '--vram-budget')).toEqual(['16gb']);
+    expect(values(argv, '--size')).toEqual(['640x384']);
+    expect(argv).not.toContain(base.prompt);
+  });
+
+  it.each([5, 22, 39, 56, 73, 90, 107, 124])('accepts aligned video frames %i', frames => {
+    expect(values(args({ frames }), '--frames')).toEqual([String(frames)]);
+  });
+
+  it.each([0, 1, 4, 6, 21, 22.5, '22'])('rejects misaligned video frames %s', frames => {
+    expect(() => args({ frames })).toThrow(/frames/);
+  });
+
+  it('requires one frame in H3-Image mode', () => {
+    expect(values(args({ mode: 'H3-Image', frames: 1 }), '--frames')).toEqual(['1']);
+    expect(() => args({ mode: 'H3-Image' })).toThrow(/one frame/);
+  });
+
+  it.each([{ width: 641 }, { height: 383 }, { width: 0 }, { height: -32 }, { width: '640' }])(
+    'rejects invalid resolution %o', patch => {
+      expect(() => args(patch)).toThrow(/width|height/i);
+    },
+  );
+
+  it('enforces FL2VA and Ref2VA input constraints while allowing audio references', () => {
+    const visual = { absPath: image, size: '640x384' };
+    expect(() => args({ mode: 'FL2VA', firstFrame: image, refs: [visual] })).toThrow(/visual references/);
+    expect(() => args({ mode: 'FL2VA', lastFrame: image })).toThrow(/firstFrame/);
+    expect(() => args({ mode: 'Ref2VA', firstFrame: image, refs: [visual] })).toThrow(/first and last frames/i);
+    expect(() => args({ mode: 'Ref2VA', refs: [{ absPath: audio }] })).toThrow(/visual reference/);
+    expect(() => args({ refs: [visual] })).toThrow(/visual references/);
+    expect(values(args({ mode: 'FL2VA', firstFrame: image, refs: [{ absPath: audio }] }), '--ref')).toEqual([audio]);
+    expect(values(args({ mode: 'Ref2VA', refs: [visual] }), '--ref')).toEqual([`${image}:640x384`]);
+    expect(() => args({ refs: [{ absPath: image, kind: 'audio' }] })).toThrow(/reference media type/);
+  });
+
+  it.each(['w4a4', 'dit=w4a4', 'vae-video-dec=int4', 'dit=auto'])('rejects unsafe or invalid quant %s', quant => {
+    expect(() => args({ quant })).toThrow(/quant/);
+  });
+
+  it.each(['nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16'])('emits dit quant %s', quant => {
+    expect(values(args({ quant }), '--quant')).toEqual([`dit=${quant}`]);
+    expect(validateRenderRequest({ ...base, quant: `dit=${quant}` }).quant).toBe(quant);
+  });
+
+  it('omits automatic quant and clears preset LoRAs when empty', () => {
+    expect(values(args({ quant: 'auto', loras: [] }), '--quant')).toEqual([]);
+    expect(values(args(), '--lora')).toEqual(['none']);
+  });
+
+  it('formats repeated LoRAs with absolute paths and optional strength and mode', () => {
+    const first = resolve('LoRAs', 'one.safetensors');
+    const second = resolve('LoRAs', 'two.safetensors');
+    const third = resolve('LoRAs', 'third.safetensors');
+    const argv = args({ loras: [{ absPath: first }, { absPath: second, strength: 0.45, mode: 'branch' }, { absPath: third, mode: 'ref' }] });
+    expect(values(argv, '--lora')).toEqual([first, `${second}:0.45:branch`, `${third}:1:ref`]);
+    expect(() => args({ loras: [{ absPath: 'relative.safetensors' }] })).toThrow(/absolute path/);
+  });
+});

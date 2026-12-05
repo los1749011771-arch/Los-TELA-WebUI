@@ -1,0 +1,110 @@
+import { lstat, readdir } from 'node:fs/promises';
+import { join, relative, resolve, sep } from 'node:path';
+import { errorMessage, hasCode } from './config.js';
+import type { ModelCategory, ModelDefaults, ModelGroup, ScannedModels } from './types.js';
+
+export const modelCategories = ['checkpoints', 'textEncoders', 'videoVaes', 'audioVaes', 'imageVaes', 'loras'] as const;
+
+interface ScanRoot {
+  segments: string[];
+  group: ModelGroup;
+  classify: (name: string) => ModelCategory | undefined;
+}
+
+const roots: ScanRoot[] = [
+  { segments: ['diffusion_models', 'minimax_h3'], group: 'video', classify: () => 'checkpoints' },
+  { segments: ['diffusion_models', 'H3-IMAGE'], group: 'image', classify: () => 'checkpoints' },
+  { segments: ['text_encoders'], group: 'shared', classify: name => /minimax[_-]?h3|qwen3[_-]?vl/i.test(name) ? 'textEncoders' : undefined },
+  { segments: ['vae', 'minimax'], group: 'video', classify: name => classifyVae(name, 'videoVaes') },
+  { segments: ['vae', 'H3-IMAGE'], group: 'image', classify: name => classifyVae(name, 'imageVaes') },
+  { segments: ['loras', 'MiniMaxH3'], group: 'video', classify: () => 'loras' },
+  { segments: ['loras', 'Pika_H3'], group: 'video', classify: () => 'loras' },
+  { segments: ['loras', 'H3-IMAGE'], group: 'image', classify: () => 'loras' },
+];
+
+function classifyVae(name: string, fallback: ModelCategory): ModelCategory | undefined {
+  if (/audio[-_]?vae|vae[-_]?audio/i.test(name)) return 'audioVaes';
+  if (/video[-_]?vae|vae[-_]?video/i.test(name)) return 'videoVaes';
+  if (/image[-_]?vae|vae[-_]?image/i.test(name)) return 'imageVaes';
+  return /vae/i.test(name) ? fallback : undefined;
+}
+
+function selectDefaults(models: ScannedModels, group: 'video' | 'image'): ModelDefaults {
+  const select = (category: ModelCategory, preferred: RegExp, preferredGroup: ModelGroup) => {
+    const candidates = models[category].filter(asset => asset.group === preferredGroup);
+    return (candidates.find(asset => preferred.test(asset.displayName)) ?? candidates[0])?.absPath;
+  };
+  const defaults: ModelDefaults = {
+    checkpoint: select('checkpoints', /nvfp4/i, group),
+    textEncoder: select('textEncoders', group === 'image' ? /qwen3[_-]?vl/i : /minimax[_-]?h3/i, 'shared'),
+  };
+  if (group === 'image') {
+    defaults.imageVae = select('imageVaes', /image[-_]?vae/i, 'image') ??
+      select('imageVaes', /image[-_]?vae/i, 'video');
+  } else {
+    defaults.videoVae = select('videoVaes', /video[-_]?vae/i, 'video');
+    defaults.audioVae = select('audioVaes', /audio[-_]?vae/i, 'video');
+  }
+  return defaults;
+}
+
+export async function scanModels(modelsDir: string): Promise<ScannedModels> {
+  const base = resolve(modelsDir);
+  const models: ScannedModels = {
+    checkpoints: [], textEncoders: [], videoVaes: [], audioVaes: [], imageVaes: [], loras: [],
+    warnings: [], defaults: { video: {}, image: {} },
+  };
+
+  async function walk(directory: string, root: ScanRoot): Promise<void> {
+    try {
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const absPath = join(directory, entry.name);
+        if (entry.isDirectory()) {
+          await walk(absPath, root);
+          continue;
+        }
+        if (!entry.isFile() || !/\.safetensors$/i.test(entry.name)) continue;
+        const category = root.classify(entry.name);
+        if (!category) continue;
+        try {
+          const stat = await lstat(absPath);
+          if (stat.isFile()) {
+            models[category].push({
+              absPath, displayName: relative(base, absPath).split(sep).join('/'),
+              sizeBytes: stat.size, category, group: root.group,
+            });
+          }
+        } catch (error) {
+          models.warnings.push(`${absPath}: ${errorMessage(error)}`);
+        }
+      }
+    } catch (error) {
+      models.warnings.push(`${directory}: ${errorMessage(error)}`);
+    }
+  }
+
+  try {
+    if (!(await lstat(base)).isDirectory()) throw new Error('Models path must be a directory');
+  } catch (error) {
+    models.warnings.push(`${base}: ${errorMessage(error)}`);
+    return models;
+  }
+
+  for (const root of roots) {
+    let directory = base;
+    try {
+      for (const segment of root.segments) {
+        directory = join(directory, segment);
+        if (!(await lstat(directory)).isDirectory()) throw new Error('Expected a directory inside the models root');
+      }
+      await walk(directory, root);
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT')) models.warnings.push(`${directory}: ${errorMessage(error)}`);
+    }
+  }
+  for (const category of modelCategories) {
+    models[category].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }
+  models.defaults = { video: selectDefaults(models, 'video'), image: selectDefaults(models, 'image') };
+  return models;
+}

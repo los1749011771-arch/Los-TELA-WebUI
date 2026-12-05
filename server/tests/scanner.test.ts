@@ -1,0 +1,72 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { scanModels } from '../src/scanner.js';
+
+let base: string;
+beforeEach(async () => { base = await mkdtemp(join(tmpdir(), 'tela-scanner-')); });
+afterEach(async () => { await rm(base, { recursive: true, force: true }); });
+
+async function fixture(displayName: string): Promise<string> {
+  const file = join(base, ...displayName.split('/'));
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, 'weights');
+  return file;
+}
+
+describe('scanModels', () => {
+  it('reads only the whitelisted roots, recursively', async () => {
+    const accepted = [
+      'loras/MiniMaxH3/nested/character.safetensors',
+      'loras/Pika_H3/motion.safetensors',
+      'loras/H3-IMAGE/look.safetensors',
+    ];
+    const paths = await Promise.all(accepted.map(fixture));
+    await Promise.all([
+      'loras/Krea2/other.safetensors', 'loras/Krea2-风格/other.safetensors',
+      'loras/Z-Image/other.safetensors', 'loras/Qwen-Image-2.1/other.safetensors',
+      'loras/MOSS-IMAGE/other.safetensors', 'loras/RelayVSR/other.safetensors',
+      'loras/unlisted/MiniMaxH3/other.safetensors',
+      'loras/MiniMaxH3/ignored.bin', 'loras/loose.safetensors',
+      'diffusion_models/unlisted/other.safetensors', 'vae/unlisted/audio_vae.safetensors',
+    ].map(fixture));
+    const result = await scanModels(base);
+    expect(result.loras.map(asset => asset.displayName).sort()).toEqual(accepted.sort());
+    expect(result.loras.map(asset => asset.absPath).sort()).toEqual(paths.sort());
+    expect(result.loras.every(asset => isAbsolute(asset.absPath) && asset.sizeBytes === 7 &&
+      asset.category === 'loras')).toBe(true);
+    expect(result.loras.find(asset => asset.displayName.includes('H3-IMAGE'))?.group).toBe('image');
+    expect(result.checkpoints).toEqual([]);
+    expect(result.audioVaes).toEqual([]);
+  });
+
+  it('classifies checkpoints, compatible text encoders and VAEs, then chooses defaults by mode family', async () => {
+    const checkpoint = await fixture('diffusion_models/minimax_h3/nested/model_NVFP4.safetensors');
+    const imageCheckpoint = await fixture('diffusion_models/H3-IMAGE/image_bf16.safetensors');
+    const imageVae = await fixture('vae/H3-IMAGE/deep/h3_image_vae.safetensors');
+    const audioVae = await fixture('vae/minimax/deep/audio_vae.safetensors');
+    const videoVae = await fixture('vae/minimax/deep/video_vae.safetensors');
+    const videoText = await fixture('text_encoders/deep/minimax_h3.safetensors');
+    const imageText = await fixture('text_encoders/deep/Qwen3VL.safetensors');
+    await fixture('text_encoders/deep/unrelated.safetensors');
+    await fixture('diffusion_models/minimax_h3/model_bf16.safetensors');
+    const result = await scanModels(base);
+    expect(result.textEncoders).toHaveLength(2);
+    expect(result.defaults.video).toEqual({ checkpoint, audioVae, videoVae, textEncoder: videoText });
+    expect(result.defaults.image).toEqual({ checkpoint: imageCheckpoint, imageVae, textEncoder: imageText });
+  });
+
+  it('does not traverse links into unlisted LoRA directories', async () => {
+    const file = await fixture('loras/unlisted/outside.safetensors');
+    await symlink(dirname(file), join(base, 'loras', 'MiniMaxH3'), 'junction');
+    const result = await scanModels(base);
+    expect(result.loras).toEqual([]);
+  });
+
+  it('reports an unavailable model directory', async () => {
+    const result = await scanModels(join(base, 'missing'));
+    expect(result.warnings).toHaveLength(1);
+    expect(result.checkpoints).toEqual([]);
+  });
+});

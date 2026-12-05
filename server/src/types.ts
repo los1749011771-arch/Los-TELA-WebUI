@@ -1,0 +1,114 @@
+export type EngineMode = 'auto' | 'real' | 'mock';
+export type VramBudget = 'auto' | '6gb' | '8gb' | '12gb' | '16gb' | '24gb';
+
+export interface Config {
+  modelsDir: string;
+  outputsDir: string;
+  uploadsDir: string;
+  telaPath: string;
+  engineMode: EngineMode;
+  servePort: number;
+  defaultVramBudget: VramBudget;
+}
+
+export type ModelCategory = 'checkpoints' | 'textEncoders' | 'videoVaes' | 'audioVaes' | 'imageVaes' | 'loras';
+export type ModelGroup = 'video' | 'image' | 'shared';
+
+export interface ModelAsset {
+  absPath: string;
+  displayName: string;
+  category: ModelCategory;
+  group: ModelGroup;
+  sizeBytes: number;
+}
+
+export interface ModelDefaults {
+  checkpoint?: string;
+  textEncoder?: string;
+  videoVae?: string;
+  audioVae?: string;
+  imageVae?: string;
+}
+
+export interface ScannedModels extends Record<ModelCategory, ModelAsset[]> {
+  warnings: string[];
+  defaults: { video: ModelDefaults; image: ModelDefaults };
+}
+
+export type RenderMode = 'T2VA' | 'FL2VA' | 'Ref2VA' | 'H3-Image';
+export type MediaKind = 'image' | 'video' | 'audio';
+export type QuantType = 'nvfp4' | 'nvfp4a8' | 'w4a8' | 'int8' | 'bf16';
+
+export interface RenderReference {
+  absPath: string;
+  kind?: MediaKind;
+  size?: string;
+}
+
+export interface LoraSelection {
+  absPath: string;
+  strength?: number;
+  mode?: 'fold' | 'branch' | 'ref';
+}
+
+export interface RenderRequest {
+  mode: RenderMode;
+  prompt: string;
+  negativePrompt?: string;
+  width: number;
+  height: number;
+  frames: number;
+  checkpoint?: string;
+  textEncoder?: string;
+  videoVae?: string;
+  audioVae?: string;
+  imageVae?: string;
+  loras?: LoraSelection[];
+  firstFrame?: string;
+  lastFrame?: string;
+  refs?: RenderReference[];
+  seed?: number;
+  audio?: string;
+  crf?: number;
+  pixFmt?: 'yuv420p' | 'yuv444p';
+  sampler?: 'lcm' | 'euler' | 'piflow';
+  steps?: number;
+  cfg?: number;
+  quant?: 'auto' | QuantType | `dit=${QuantType}`;
+  spark?: 'on' | 'off';
+  stepCache?: 'off' | 'reuse' | 'tea' | 'taylor';
+  vramBudget?: VramBudget;
+  windowFrames?: number;
+  windowOverlap?: number;
+}
+
+export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface JobRecord {
+  id: string;
+  request: RenderRequest;
+  status: JobStatus;
+  progress: number;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  outputFilename: string;
+  outputPath: string;
+  outputUrl?: string;
+  error?: string;
+}
+
+export type SseEvent =
+  | { type: 'log'; data: { line: string; stream: 'stdout' | 'stderr' } }
+  | { type: 'progress'; data: { progress: number; step?: number; total?: number } }
+  | { type: 'status' | 'done'; data: { job: JobRecord } }
+  | { type: 'error'; data: { message: string; job: JobRecord } };
+
+export interface DoctorResponse {
+  ok: boolean;
+  engineMode: 'real' | 'mock';
+  diagnostics: unknown;
+  modelCounts: Record<ModelCategory, number>;
+  warnings: string[];
+  error?: string;
+}
