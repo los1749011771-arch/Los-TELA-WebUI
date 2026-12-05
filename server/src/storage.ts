@@ -1,7 +1,13 @@
 import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { defaultConfig, hasCode, InputError } from './config.js';
 import type { Config } from './types.js';
+
+export function buildUploadFilename(id: string, originalName: string): string {
+  const extension = extname(originalName.replaceAll('\\', '/')).toLowerCase();
+  const safeExt = /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : '.bin';
+  return `${id}${safeExt}`;
+}
 
 async function resolveExisting(path: string): Promise<string> {
   try {

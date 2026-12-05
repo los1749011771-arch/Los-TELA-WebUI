@@ -139,12 +139,23 @@ export async function runRender(
         imageVae: job.request.imageVae ?? defaults.imageVae,
       };
       const args = buildRenderArgs(request, config, { outputPath: job.outputPath, promptFile, negativePromptFile });
+      let lastStderr = '';
+      let lastErrorStderr = '';
       const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
         log(line, stream);
+        if (stream === 'stderr') {
+          const detail = line.trim();
+          if (detail) lastStderr = detail;
+          if (/tela:|error/i.test(detail)) lastErrorStderr = detail;
+        }
         const progress = parseProgress(line);
         if (progress) emit({ type: 'progress', data: progress });
       });
-      if (result.code !== 0) throw new Error(`Tela exited with ${result.code ?? result.exitSignal}`);
+      if (result.code !== 0) {
+        const detail = lastErrorStderr || lastStderr;
+        const message = `Tela exited with ${result.code ?? result.exitSignal}`;
+        throw new Error(detail ? `${message}: ${detail}`.slice(0, 240).trimEnd() : message);
+      }
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }

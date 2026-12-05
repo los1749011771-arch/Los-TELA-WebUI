@@ -19,6 +19,7 @@ export interface Health {
 export interface UploadedMedia {
   id: string;
   filename: string;
+  originalName?: string;
   absPath: string;
   kind: MediaKind;
   sizeBytes: number;

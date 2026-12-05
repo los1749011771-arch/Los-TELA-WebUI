@@ -56,14 +56,17 @@ export function UploadSlot({ label, kinds, items, onChange, onBusy, multiple = f
       <Upload aria-hidden="true" /><span><strong>{busy ? 'Uploading…' : label}</strong>{hint && <small>{hint}</small>}</span>
     </button>
     {items.length > 0 && <ul className="media-chips">
-      {items.map(item => <li key={item.id}>
-        {item.kind === 'image' && <img src={item.url} width={28} height={24} alt="" />}
-        {item.kind === 'video' && <Film aria-hidden="true" />}
-        {item.kind === 'audio' && <AudioLines aria-hidden="true" />}
-        <a href={item.url} target="_blank" rel="noreferrer" title={item.filename}>{item.filename}</a>
-        <button className="icon-button" type="button" disabled={busy} aria-label={`Remove ${item.filename}`}
-          onClick={() => onChange(items.filter(media => media.id !== item.id))}><X aria-hidden="true" /></button>
-      </li>)}
+      {items.map(item => {
+        const name = item.originalName ?? item.filename;
+        return <li key={item.id}>
+          {item.kind === 'image' && <img src={item.url} width={28} height={24} alt="" />}
+          {item.kind === 'video' && <Film aria-hidden="true" />}
+          {item.kind === 'audio' && <AudioLines aria-hidden="true" />}
+          <a href={item.url} target="_blank" rel="noreferrer" title={name}>{name}</a>
+          <button className="icon-button" type="button" disabled={busy} aria-label={`Remove ${name}`}
+            onClick={() => onChange(items.filter(media => media.id !== item.id))}><X aria-hidden="true" /></button>
+        </li>;
+      })}
     </ul>}
     {error && <p className="banner error" role="alert">{error}</p>}
   </div>;

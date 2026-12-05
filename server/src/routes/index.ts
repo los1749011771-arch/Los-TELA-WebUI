@@ -1,27 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
-import { basename, dirname, extname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import { type ConfigStore, hasCode, InputError } from '../config.js';
 import { type JobQueue } from '../jobs.js';
 import { engineState, freeVram, getTelaVersion, isServeRunning, runDoctor } from '../runner.js';
 import { scanModels } from '../scanner.js';
-import { writableStoragePath } from '../storage.js';
+import { buildUploadFilename, writableStoragePath } from '../storage.js';
 import { mediaKind } from '../tela-args.js';
 
 const uploadLimit = 512 * 1024 * 1024;
 const outputName = /^[^<>:"/\\|?*\x00-\x1f]+\.(?:mp4|png)$/i;
-const uploadName = /^[\da-f-]{36}-[^<>:"/\\|?*\x00-\x1f]+$/i;
-
-function safeUploadName(filename: string): string {
-  const raw = basename(filename.replaceAll('\\', '/'));
-  const extension = extname(raw).toLowerCase();
-  const stem = raw.slice(0, -extension.length).replace(/[^\p{L}\p{N}._ -]/gu, '_')
-    .replace(/\.{2,}/g, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 100);
-  return `${stem || 'upload'}${extension}`;
-}
+const uploadName = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.[a-z0-9]{1,8}$/;
+const legacyUploadName = /^[\da-f-]{36}-[^<>:"/\\|?*\x00-\x1f]+$/i;
 
 async function regularMediaRoot(directory: string, filename: string): Promise<string | undefined> {
   try {
@@ -58,16 +51,16 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
   app.post('/api/uploads', async (request, reply) => {
     const upload = await request.file({ limits: { fileSize: uploadLimit, files: 1 } });
     if (!upload) throw new InputError('An upload file is required');
-    const kind = mediaKind(upload.filename);
+    const originalName = upload.filename;
+    const kind = mediaKind(originalName);
     if (!kind) {
       upload.file.resume();
       throw new InputError('Unsupported upload media type');
     }
     const config = configStore.get();
     const id = randomUUID();
-    const filename = safeUploadName(upload.filename);
-    const storedName = `${id}-${filename}`;
-    const absPath = await writableStoragePath(join(config.uploadsDir, storedName), config);
+    const filename = buildUploadFilename(id, originalName);
+    const absPath = await writableStoragePath(join(config.uploadsDir, filename), config);
     await mkdir(dirname(absPath), { recursive: true });
     try {
       await pipeline(upload.file, createWriteStream(absPath, { flags: 'wx' }));
@@ -77,7 +70,7 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
       }
       const { size: sizeBytes } = await stat(absPath);
       if (!sizeBytes) throw new InputError('Upload file is empty');
-      return reply.code(201).send({ id, filename, absPath, kind, sizeBytes, url: `/api/uploads/${encodeURIComponent(storedName)}` });
+      return reply.code(201).send({ id, filename, originalName, absPath, kind, sizeBytes, url: `/api/uploads/${filename}` });
     } catch (error) {
       if (!hasCode(error, 'EEXIST')) await rm(absPath, { force: true });
       throw error;
@@ -86,7 +79,9 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
 
   app.get<{ Params: { filename: string } }>('/api/uploads/:filename', async (request, reply) => {
     const { filename } = request.params;
-    if (!uploadName.test(filename) || filename.includes('..') || !mediaKind(filename)) return reply.callNotFound();
+    if (!(uploadName.test(filename) || legacyUploadName.test(filename)) || filename.includes('..') || !mediaKind(filename)) {
+      return reply.callNotFound();
+    }
     const root = await regularMediaRoot(configStore.get().uploadsDir, filename);
     return root ? reply.header('X-Content-Type-Options', 'nosniff').sendFile(filename, root) : reply.callNotFound();
   });
