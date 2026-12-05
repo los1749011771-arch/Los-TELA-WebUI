@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { UploadedMedia } from '../src/api/client';
+import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from '../src/lib/storage';
+
+const key = 'tela-webui:workbench:v1';
+const fallback: WorkbenchState = {
+  draft: {
+    mode: 'T2VA', prompt: '', negativePrompt: '', aspect: '16:9', mp: '0.92', frames: 124,
+    sampler: 'lcm', steps: '8', cfg: '1', seed: '-1', audioMode: 'generate',
+  },
+  media: {},
+  modelPicks: { video: {}, image: {} },
+  loraPicks: { video: [], image: [] },
+  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off' },
+};
+
+const image: UploadedMedia = {
+  id: 'img', filename: 'img.png', originalName: 'first frame.png',
+  absPath: 'D:/tela/uploads/img.png', kind: 'image', sizeBytes: 1024, url: '/api/uploads/img.png',
+};
+const audio: UploadedMedia = {
+  id: 'audio', filename: 'audio.wav',
+  absPath: 'D:/tela/uploads/audio.wav', kind: 'audio', sizeBytes: 512, url: '/api/uploads/audio.wav',
+};
+const stylePath = 'D:/models/style.safetensors';
+
+describe('workbench storage', () => {
+  const entries = new Map<string, string>();
+
+  beforeEach(() => {
+    entries.clear();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('round-trips workbench inputs and uploads in every slot', () => {
+    const state: WorkbenchState = {
+      draft: {
+        mode: 'Ref2VA', prompt: 'A scene\nwith movement', negativePrompt: 'blur', aspect: '9:16', mp: '0.75',
+        frames: 73, sampler: 'euler', steps: '14', cfg: '2.5', seed: '42', audioMode: 'custom',
+      },
+      media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image] },
+      modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
+      loraPicks: { video: [{ absPath: stylePath, strength: 0.75, mode: 'branch' }], image: [{ absPath: stylePath }] },
+      acceleration: { quant: 'nvfp4a8', vramBudget: '12gb', spark: 'on', stepCache: 'tea', windowFrames: 56, windowOverlap: 0 },
+    };
+
+    saveWorkbenchState(state);
+
+    expect(entries.get(key)).toBeDefined();
+    expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it('keeps valid fields in partial storage and falls back for malformed fields', () => {
+    entries.set(key, JSON.stringify({
+      draft: { prompt: 'Recovered prompt', aspect: ['9:16'], seed: 'not a number', frames: 123 },
+      media: { refs: [null, image, { ...audio, url: '//example.com/audio.wav' }], first: [audio], audio: [] },
+      modelPicks: { video: { checkpoint: false, textEncoder: 'D:/models/encoder.safetensors' }, image: null },
+      loraPicks: { video: [false, { absPath: stylePath, strength: '0.75', mode: 'wrong' }], image: 'invalid' },
+      acceleration: { quant: 'w4a4', vramBudget: '12gb', windowFrames: -1 },
+    }));
+
+    expect(loadWorkbenchState(fallback)).toStrictEqual({
+      draft: { ...fallback.draft, prompt: 'Recovered prompt' },
+      media: { refs: [image], audio: [] },
+      modelPicks: { video: { textEncoder: 'D:/models/encoder.safetensors' }, image: {} },
+      loraPicks: { video: [{ absPath: stylePath }], image: [] },
+      acceleration: { ...fallback.acceleration, vramBudget: '12gb' },
+    });
+  });
+
+  it.each(['{', 'null', '[]', '42'])('falls back for unusable saved JSON (%s)', raw => {
+    entries.set(key, raw);
+    expect(loadWorkbenchState(fallback)).toEqual(fallback);
+  });
+
+  it('clears only the workbench key', () => {
+    saveWorkbenchState(fallback);
+    entries.set('other', 'keep');
+
+    clearWorkbenchState();
+
+    expect(entries.has(key)).toBe(false);
+    expect(entries.get('other')).toBe('keep');
+    expect(loadWorkbenchState(fallback)).toBe(fallback);
+  });
+
+  it('tolerates unavailable storage and a full quota', () => {
+    vi.stubGlobal('localStorage', undefined);
+    expect(loadWorkbenchState(fallback)).toBe(fallback);
+    expect(() => saveWorkbenchState(fallback)).not.toThrow();
+    expect(() => clearWorkbenchState()).not.toThrow();
+
+    vi.stubGlobal('localStorage', {
+      setItem() { throw new DOMException('Full', 'QuotaExceededError'); },
+    });
+    expect(() => saveWorkbenchState(fallback)).not.toThrow();
+  });
+});

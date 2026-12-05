@@ -1,24 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   api, errorMessage, type Config, type DoctorResponse, type Health, type JobRecord,
-  type LoraSelection, type ModelDefaults, type RenderRequest, type ScannedModels,
+  type ModelDefaults, type RenderRequest, type ScannedModels,
 } from './api/client';
 import { useJobStream } from './api/useJobStream';
-import { Composition, type Draft, type Media } from './components/Composition';
+import { Composition } from './components/Composition';
 import { Modal } from './components/controls';
-import { ModelRail, modelFields, type Acceleration } from './components/ModelRail';
+import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
 import { alignFrames, computeGridDimensions } from './lib/math';
+import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from './lib/storage';
 
-const initialDraft: Draft = {
-  mode: 'T2VA', prompt: '', negativePrompt: '', aspect: '16:9', mp: '0.92', frames: 124,
-  sampler: 'lcm', steps: '8', cfg: '1', seed: '-1', audioMode: 'generate',
+const defaultWorkbench: WorkbenchState = {
+  draft: {
+    mode: 'T2VA', prompt: '', negativePrompt: '', aspect: '16:9', mp: '0.92', frames: 124,
+    sampler: 'lcm', steps: '8', cfg: '1', seed: '-1', audioMode: 'generate',
+  },
+  media: {},
+  modelPicks: { video: {}, image: {} },
+  loraPicks: { video: [], image: [] },
+  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off' },
 };
 
 export default function App() {
-  const [draft, setDraft] = useState(initialDraft);
-  const [media, setMedia] = useState<Media>({});
+  const [workbench, setWorkbench] = useState(() => loadWorkbenchState(defaultWorkbench));
+  const { draft, media, modelPicks, loraPicks, acceleration } = workbench;
+  const lastSaved = useRef(workbench);
   const [uploadCount, setUploadCount] = useState(0);
   const [health, setHealth] = useState<Health>();
   const [doctor, setDoctor] = useState<DoctorResponse>();
@@ -35,9 +43,27 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connectionError, setConnectionError] = useState('');
-  const [modelPicks, setModelPicks] = useState<{ video: ModelDefaults; image: ModelDefaults }>({ video: {}, image: {} });
-  const [loraPicks, setLoraPicks] = useState<{ video: LoraSelection[]; image: LoraSelection[] }>({ video: [], image: [] });
-  const [acceleration, setAcceleration] = useState<Acceleration>({ quant: 'auto', spark: 'off', stepCache: 'off' });
+  useLayoutEffect(() => {
+    if (workbench === lastSaved.current) return;
+    const save = () => {
+      if (workbench === lastSaved.current) return;
+      saveWorkbenchState(workbench);
+      lastSaved.current = workbench;
+    };
+    const timer = window.setTimeout(save, 200);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [workbench]);
+
+  function resetWorkbench() {
+    lastSaved.current = defaultWorkbench;
+    setWorkbench(defaultWorkbench);
+    clearWorkbenchState();
+    setError('');
+  }
 
   const refresh = useCallback(async () => {
     setConnectionError('');
@@ -148,16 +174,26 @@ export default function App() {
     </div>}
     <div className="workbench">
       <ModelRail models={models} image={image} selection={selection}
-        setModel={(key, value) => setModelPicks(previous => ({ ...previous, [group]: { ...previous[group], [key]: value } }))}
-        loras={loras} setLoras={values => setLoraPicks(previous => ({ ...previous, [group]: values }))}
+        setModel={(key, value) => setWorkbench(previous => ({
+          ...previous, modelPicks: { ...previous.modelPicks, [group]: { ...previous.modelPicks[group], [key]: value } },
+        }))}
+        loras={loras} setLoras={values => setWorkbench(previous => ({
+          ...previous, loraPicks: { ...previous.loraPicks, [group]: values },
+        }))}
         acceleration={{ ...acceleration, vramBudget: request.vramBudget }}
-        setAcceleration={patch => setAcceleration(previous => ({ ...previous, ...patch }))} />
-      <Composition draft={draft} update={patch => { setDraft(previous => ({ ...previous, ...patch })); setError(''); }}
+        setAcceleration={patch => setWorkbench(previous => ({ ...previous, acceleration: { ...previous.acceleration, ...patch } }))} />
+      <Composition draft={draft} update={patch => {
+        setWorkbench(previous => ({ ...previous, draft: { ...previous.draft, ...patch } }));
+        setError('');
+      }}
         request={request} config={config} media={media}
-        setMedia={(slot, items) => { setMedia(previous => ({ ...previous, [slot]: items })); setError(''); }}
+        setMedia={(slot, items) => {
+          setWorkbench(previous => ({ ...previous, media: { ...previous.media, [slot]: items } }));
+          setError('');
+        }}
         onUploadBusy={delta => setUploadCount(previous => previous + delta)} uploading={uploadCount > 0}
         ready={Boolean(config && health) && historyLoaded} active={Boolean(active)} busy={busy}
-        error={error} onRender={() => void render()} onCancel={() => void cancel()} />
+        error={error} onReset={resetWorkbench} onRender={() => void render()} onCancel={() => void cancel()} />
       <Monitor {...dimensions} job={displayed} jobs={jobs} stream={displayStream} loaded={historyLoaded}
         onSelect={setSelected} onDelete={job => { setDeleteError(''); setDeleting(job); }} />
     </div>
@@ -165,7 +201,9 @@ export default function App() {
       onSave={async next => {
         const saved = await api.saveConfig(next);
         setConfig(saved);
-        setAcceleration(previous => ({ ...previous, vramBudget: undefined }));
+        setWorkbench(previous => previous.acceleration.vramBudget === undefined ? previous : ({
+          ...previous, acceleration: { ...previous.acceleration, vramBudget: undefined },
+        }));
         void refresh();
       }} />}
     {deleting && <Modal title="Delete History Entry" onClose={() => { if (!deleteBusy) setDeleting(undefined); }}>

@@ -24,11 +24,11 @@ export interface Draft {
 }
 
 export function Composition({ draft, update, request, config, media, setMedia, onUploadBusy, uploading,
-  active, busy, ready, error, onRender, onCancel }: {
+  active, busy, ready, error, onReset, onRender, onCancel }: {
   draft: Draft; update: (patch: Partial<Draft>) => void; request: RenderRequest; config?: Config;
   media: Media; setMedia: (slot: MediaSlot, items: UploadedMedia[]) => void; onUploadBusy: (delta: number) => void;
   uploading: boolean; active: boolean; busy: boolean; ready: boolean; error: string;
-  onRender: () => void; onCancel: () => void;
+  onReset: () => void; onRender: () => void; onCancel: () => void;
 }) {
   const [cliOpen, setCliOpen] = useState(false);
   const [copied, setCopied] = useState('');
@@ -64,7 +64,17 @@ export function Composition({ draft, update, request, config, media, setMedia, o
   }
 
   return <main id="composition" className="composition" tabIndex={-1}>
-    <div className="panel-head"><h2><Clapperboard aria-hidden="true" /> Composition</h2><a className="monitor-jump" href="#monitor">View Monitor</a></div>
+    <div className="panel-head">
+      <h2><Clapperboard aria-hidden="true" /> Composition</h2>
+      <div className="section-head">
+        <a className="monitor-jump" href="#monitor">View Monitor</a>
+        <button type="button" className="small muted" disabled={uploading} onClick={() => {
+          setTimingEdit(undefined);
+          setCopied('');
+          onReset();
+        }}>Reset</button>
+      </div>
+    </div>
     <form id="render-form" className="render-form" autoComplete="off" onSubmit={submit}>
       <div className="composition-scroll">
         <section className="panel-section stack">
