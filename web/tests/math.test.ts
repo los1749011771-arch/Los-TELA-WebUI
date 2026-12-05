@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignFrames, aspects, buildCliPreview, computeGridDimensions, framesToSeconds, megapixels, secondsToAlignedFrames } from '../src/lib/math';
+import { alignFrames, aspects, buildCliPreview, computeGridDimensions, formatRenderDuration, framesToSeconds, megapixels, secondsToAlignedFrames } from '../src/lib/math';
 import type { RenderRequest } from '../src/api/client';
 
 describe('resolution', () => {
@@ -36,6 +36,34 @@ describe('frame cadence', () => {
     expect(secondsToAlignedFrames(framesToSeconds(107))).toBe(107);
     expect(secondsToAlignedFrames(5, 25)).toBe(124);
     expect(secondsToAlignedFrames(5, 24, 'H3-Image')).toBe(1);
+  });
+});
+
+describe('render duration', () => {
+  const start = '2026-12-05T00:00:00.000Z';
+
+  it.each([
+    [start, '0.0s'],
+    ['2026-12-05T00:00:12.400Z', '12.4s'],
+    ['2026-12-05T00:00:59.990Z', '60.0s'],
+    ['2026-12-05T00:01:00.000Z', '1m 00s'],
+    ['2026-12-05T00:06:42.900Z', '6m 42s'],
+    ['2026-12-05T00:59:59.999Z', '59m 59s'],
+    ['2026-12-05T01:00:00.000Z', '1h 00m 00s'],
+    ['2026-12-05T02:03:04.000Z', '2h 03m 04s'],
+  ])('formats a finish at %s as %s', (finish, expected) => {
+    expect(formatRenderDuration(start, finish)).toBe(expected);
+  });
+
+  it.each([
+    [undefined, undefined],
+    [undefined, start],
+    [start, undefined],
+    ['invalid', start],
+    [start, 'invalid'],
+    [start, '2026-12-04T23:59:59.999Z'],
+  ])('omits the duration for %s to %s', (startedAt, finishedAt) => {
+    expect(formatRenderDuration(startedAt, finishedAt)).toBeUndefined();
   });
 });
 

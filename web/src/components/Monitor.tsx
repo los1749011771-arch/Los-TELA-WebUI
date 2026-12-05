@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Download, Film, Image as ImageIcon, Monitor as MonitorIcon, Terminal, Trash2 } from 'lucide-react';
 import type { JobRecord } from '../api/client';
 import type { useJobStream } from '../api/useJobStream';
-import { framesToSeconds } from '../lib/math';
+import { formatRenderDuration, framesToSeconds } from '../lib/math';
 
 type Stream = ReturnType<typeof useJobStream>;
 export const isActive = (job: JobRecord) => job.status === 'queued' || job.status === 'running';
@@ -46,6 +46,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
   const lastLog = stream.logs.at(-1)?.line;
   const stage = lastLog?.match(/^\[([^\]]+)\]/)?.[1];
   const elapsed = startedAt ? Math.max(0, Math.floor((clock - Date.parse(startedAt)) / 1000)) : 0;
+  const renderDuration = formatRenderDuration(startedAt, job?.finishedAt);
   const dimension = job?.request ?? { width, height };
   const requestSeed = job?.request.seed ?? -1;
 
@@ -94,6 +95,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
             ? mediaDuration.seconds : framesToSeconds(job.request.frames))}s`}</span>
           <span>Seed {requestSeed < 0 ? 'random' : requestSeed}</span>
         </>}
+        {renderDuration !== undefined && <span className="whitespace-nowrap">Time {renderDuration}</span>}
       </div>
       {output && job && <a className="button small" href={output} download={job.outputFilename}><Download aria-hidden="true" /> Download</a>}
     </div>
@@ -113,19 +115,25 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
       <div className="section-head"><h3 id="history-title">History</h3><span className="muted mono">{jobs.length}</span></div>
       <ul className="filmstrip" aria-labelledby="history-title">
         {!jobs.length && <li className="muted">{loaded ? 'Renders will appear here.' : 'Loading history…'}</li>}
-        {jobs.map((item, index) => <li key={item.id} className={`history-item ${job?.id === item.id ? 'selected' : ''}`}>
-          <button type="button" className="history-select" aria-pressed={job?.id === item.id} onClick={() => onSelect(item.id)}
-            title={item.request.prompt} aria-label={`Inspect ${item.request.mode} render: ${item.request.prompt}`}>
-            {item.outputUrl && item.request.mode === 'H3-Image'
-              ? <img width={48} height={34} loading="lazy" src={item.outputUrl} alt="" />
-              : item.outputUrl && index < 6
-                ? <video className="film-preview" preload="metadata" src={item.outputUrl + '#t=0.01'} width={48} height={34} aria-hidden="true" tabIndex={-1} />
-                : item.request.mode === 'H3-Image' ? <ImageIcon aria-hidden="true" /> : <Film aria-hidden="true" />}
-            <span><strong>{item.request.mode}</strong><small>{item.status === 'completed' ? clockFormat.format(new Date(item.createdAt)) : item.status}</small></span>
-          </button>
-          <button type="button" className="icon-button history-delete" disabled={isActive(item)} aria-label={`Delete ${item.request.mode} render from history`}
-            onClick={() => onDelete(item)}><Trash2 aria-hidden="true" /></button>
-        </li>)}
+        {jobs.map((item, index) => {
+          const completed = item.status === 'completed';
+          const itemDuration = completed ? formatRenderDuration(item.startedAt, item.finishedAt) : undefined;
+          const historyTime = completed ? clockFormat.format(new Date(item.createdAt)) : item.status;
+          return <li key={item.id} className={`history-item ${job?.id === item.id ? 'selected' : ''}`}>
+            <button type="button" className="history-select" aria-pressed={job?.id === item.id} onClick={() => onSelect(item.id)}
+              title={item.request.prompt} aria-label={`Inspect ${item.request.mode} render: ${item.request.prompt}`}
+              aria-description={itemDuration === undefined ? undefined : `Render time ${itemDuration}`}>
+              {item.outputUrl && item.request.mode === 'H3-Image'
+                ? <img width={48} height={34} loading="lazy" src={item.outputUrl} alt="" />
+                : item.outputUrl && index < 6
+                  ? <video className="film-preview" preload="metadata" src={item.outputUrl + '#t=0.01'} width={48} height={34} aria-hidden="true" tabIndex={-1} />
+                  : item.request.mode === 'H3-Image' ? <ImageIcon aria-hidden="true" /> : <Film aria-hidden="true" />}
+              <span><strong>{item.request.mode}</strong><small className="tabular-nums">{historyTime}{itemDuration !== undefined && ` · ${itemDuration}`}</small></span>
+            </button>
+            <button type="button" className="icon-button history-delete" disabled={isActive(item)} aria-label={`Delete ${item.request.mode} render from history`}
+              onClick={() => onDelete(item)}><Trash2 aria-hidden="true" /></button>
+          </li>;
+        })}
       </ul>
     </div>
   </section>;

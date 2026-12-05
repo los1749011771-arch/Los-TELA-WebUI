@@ -21,6 +21,24 @@ export const framesToSeconds = (frames: number, fps = 24) => frames / fps;
 export const secondsToAlignedFrames = (seconds: number, fps = 24, mode?: RenderMode) =>
   alignFrames(seconds * fps, mode);
 
+export function formatRenderDuration(startedAt?: string, finishedAt?: string): string | undefined {
+  if (!startedAt || !finishedAt) return undefined;
+  const start = Date.parse(startedAt);
+  const end = Date.parse(finishedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return undefined;
+
+  const seconds = (end - start) / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+
+  const wholeSeconds = Math.floor(seconds);
+  const secs = String(wholeSeconds % 60).padStart(2, '0');
+  const minutes = Math.floor(wholeSeconds / 60);
+  if (minutes < 60) return `${minutes}m ${secs}s`;
+
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${String(minutes % 60).padStart(2, '0')}m ${secs}s`;
+}
+
 // PowerShell passes literal arguments in single quotes and escapes apostrophes by doubling them.
 const quote = (value: string | number) => {
   const text = String(value);
