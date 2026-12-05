@@ -14,6 +14,11 @@ export const modelFields = [
 
 export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap'>;
 
+function shortModelLabel(displayName: string): string {
+  const base = displayName.split('/').pop() ?? displayName;
+  return base.replace(/\.safetensors$/i, '');
+}
+
 export function ModelRail({ models, image, selection, setModel, loras, setLoras, acceleration, setAcceleration }: {
   models?: ScannedModels; image: boolean; selection: ModelDefaults;
   setModel: (key: keyof ModelDefaults, value: string) => void; loras: LoraSelection[];
@@ -43,7 +48,7 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
             options={[
               { value: '', label: 'Engine default' },
               ...(key === 'imageVae' ? [{ value: 'auto', label: 'auto' }, { value: 'off', label: 'off' }] : []),
-              ...assets.map(asset => ({ value: asset.absPath, label: asset.displayName })),
+              ...assets.map(asset => ({ value: asset.absPath, label: shortModelLabel(asset.displayName) })),
             ]} />;
         })}
         {models?.warnings.length ? <details className="disclosure scan-warnings">
@@ -64,7 +69,7 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
                 <input type="checkbox" checked={Boolean(lora)} onChange={event => setLoras(event.target.checked
                   ? [...loras, { absPath: asset.absPath, strength: 1, mode: 'fold' }]
                   : loras.filter(item => item.absPath !== asset.absPath))} />
-                <span title={asset.displayName}>{asset.displayName}</span>
+                <span title={asset.displayName}>{shortModelLabel(asset.displayName)}</span>
               </label>
               {lora && <div className="lora-options stack">
                 <label className="field">
