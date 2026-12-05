@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { ensureTelaModelsBridge } from './bridge.js';
 import { errorMessage, isObject } from './config.js';
 import { modelCategories, scanModels } from './scanner.js';
 import { buildRenderArgs } from './tela-args.js';
@@ -138,7 +139,8 @@ export async function runRender(
         audioVae: job.request.audioVae ?? defaults.audioVae,
         imageVae: job.request.imageVae ?? defaults.imageVae,
       };
-      const args = buildRenderArgs(request, config, { outputPath: job.outputPath, promptFile, negativePromptFile });
+      const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
+      const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile });
       let lastStderr = '';
       let lastErrorStderr = '';
       const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
@@ -184,7 +186,8 @@ export async function runDoctor(config: Config): Promise<DoctorResponse> {
     };
   }
   try {
-    const result = await capture(config.telaPath, ['doctor', '--json', '--models', config.modelsDir]);
+    const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
+    const result = await capture(config.telaPath, ['doctor', '--json', '--models', effectiveModelsDir]);
     const diagnostics: unknown = JSON.parse(result.stdout);
     return { ...summary, ok: isObject(diagnostics) && typeof diagnostics.ok === 'boolean' ? diagnostics.ok : result.code === 0, diagnostics };
   } catch (error) {

@@ -1,4 +1,4 @@
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, open, readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { errorMessage, hasCode } from './config.js';
 import type { ModelCategory, ModelDefaults, ModelGroup, ScannedModels } from './types.js';
@@ -29,20 +29,51 @@ function classifyVae(name: string, fallback: ModelCategory): ModelCategory | und
   return /vae/i.test(name) ? fallback : undefined;
 }
 
-function selectDefaults(models: ScannedModels, group: 'video' | 'image'): ModelDefaults {
+async function hasAdalnTable(absPath: string): Promise<boolean> {
+  let handle;
+  try {
+    handle = await open(absPath, 'r');
+    const lenBuf = Buffer.alloc(8);
+    const { bytesRead } = await handle.read(lenBuf, 0, 8, 0);
+    if (bytesRead < 8) return false;
+    const headerLen = Number(lenBuf.readBigUInt64LE(0));
+    if (!Number.isFinite(headerLen) || headerLen <= 0 || headerLen > 16 * 1024 * 1024) return false;
+    const headerBuf = Buffer.alloc(headerLen);
+    const readHeader = await handle.read(headerBuf, 0, headerLen, 8);
+    if (readHeader.bytesRead < headerLen) return false;
+    return headerBuf.toString('utf8').includes('"adaln_t_table"');
+  } catch {
+    return false;
+  } finally {
+    await handle?.close();
+  }
+}
+
+async function selectDefaults(models: ScannedModels, group: 'video' | 'image'): Promise<ModelDefaults> {
   const select = (category: ModelCategory, preferred: RegExp, preferredGroup: ModelGroup) => {
     const candidates = models[category].filter(asset => asset.group === preferredGroup);
     return (candidates.find(asset => preferred.test(asset.displayName)) ?? candidates[0])?.absPath;
   };
+  let checkpoint = select('checkpoints', /nvfp4/i, group);
+  if (group === 'video') {
+    const videoCheckpoints = models.checkpoints.filter(asset => asset.group === 'video');
+    for (const candidate of videoCheckpoints) {
+      if (await hasAdalnTable(candidate.absPath)) {
+        checkpoint = candidate.absPath;
+        break;
+      }
+    }
+  }
   const defaults: ModelDefaults = {
-    checkpoint: select('checkpoints', /nvfp4/i, group),
+    checkpoint,
     textEncoder: select('textEncoders', group === 'image' ? /qwen3[_-]?vl/i : /minimax[_-]?h3/i, 'shared'),
   };
   if (group === 'image') {
     defaults.imageVae = select('imageVaes', /image[-_]?vae/i, 'image') ??
       select('imageVaes', /image[-_]?vae/i, 'video');
   } else {
-    defaults.videoVae = select('videoVaes', /video[-_]?vae/i, 'video');
+    defaults.videoVae = select('videoVaes', /int8[_-]?convrot/i, 'video') ??
+      select('videoVaes', /video[-_]?vae/i, 'video');
     defaults.audioVae = select('audioVaes', /audio[-_]?vae/i, 'video');
   }
   return defaults;
@@ -105,6 +136,6 @@ export async function scanModels(modelsDir: string): Promise<ScannedModels> {
   for (const category of modelCategories) {
     models[category].sort((a, b) => a.displayName.localeCompare(b.displayName));
   }
-  models.defaults = { video: selectDefaults(models, 'video'), image: selectDefaults(models, 'image') };
+  models.defaults = { video: await selectDefaults(models, 'video'), image: await selectDefaults(models, 'image') };
   return models;
 }
