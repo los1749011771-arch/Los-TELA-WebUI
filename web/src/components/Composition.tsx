@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ChevronDown, Clapperboard, Copy, Dices, Minus, Play, Plus, Square, Terminal } from 'lucide-react';
 import { errorMessage, type Config, type RenderMode, type RenderRequest, type UploadedMedia } from '../api/client';
-import { alignFrames, aspects, buildCliPreview, framesToSeconds, megapixels, secondsToAlignedFrames, type Aspect } from '../lib/math';
+import { alignFrames, aspects, buildCliPreview, framesToSeconds, megapixelsForMode, secondsToAlignedFrames, type Aspect, type Megapixels } from '../lib/math';
 import { Segments, Select } from './controls';
 import { UploadSlot } from './UploadSlot';
 
@@ -14,7 +14,7 @@ export interface Draft {
   prompt: string;
   negativePrompt: string;
   aspect: Aspect;
-  mp: typeof megapixels[number];
+  mp: Megapixels;
   frames: number;
   sampler: NonNullable<RenderRequest['sampler']>;
   steps: string;
@@ -101,7 +101,8 @@ export function Composition({ draft, update, request, config, media, setMedia, o
           <div className="section-head"><h3 id="output-title">Output Geometry</h3><span className="label grid-note">32 px grid</span></div>
           <div className="fields geometry">
             <Select label="Aspect ratio" value={draft.aspect} options={aspects} onChange={aspect => update({ aspect })} />
-            <Select label="Megapixels" value={draft.mp} options={megapixels.map(value => ({ value, label: `${value} MP` }))} onChange={mp => update({ mp })} />
+            <Select label="Megapixels" value={draft.mp} options={megapixelsForMode(draft.mode).map(value => ({ value, label: `${value} MP` }))}
+              onChange={mp => update({ mp })} />
             <div className="field">
               <span className="label">Resolution</span>
               <output className="readout mono" aria-label="Aligned resolution">{request.width} × {request.height}</output>

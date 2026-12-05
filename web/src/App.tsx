@@ -9,7 +9,7 @@ import { Modal } from './components/controls';
 import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
-import { alignFrames, computeGridDimensions } from './lib/math';
+import { alignFrames, clampMegapixelsForMode, computeGridDimensions } from './lib/math';
 import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from './lib/storage';
 
 const defaultWorkbench: WorkbenchState = {
@@ -183,7 +183,10 @@ export default function App() {
         acceleration={{ ...acceleration, vramBudget: request.vramBudget }}
         setAcceleration={patch => setWorkbench(previous => ({ ...previous, acceleration: { ...previous.acceleration, ...patch } }))} />
       <Composition draft={draft} update={patch => {
-        setWorkbench(previous => ({ ...previous, draft: { ...previous.draft, ...patch } }));
+        setWorkbench(previous => {
+          const nextDraft = { ...previous.draft, ...patch };
+          return { ...previous, draft: { ...nextDraft, mp: clampMegapixelsForMode(nextDraft.mp, nextDraft.mode) } };
+        });
         setError('');
       }}
         request={request} config={config} media={media}

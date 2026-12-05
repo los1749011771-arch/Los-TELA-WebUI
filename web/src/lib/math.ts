@@ -1,8 +1,21 @@
 import type { Config, RenderMode, RenderRequest } from '../api/client';
 
 export const aspects = ['16:9', '9:16', '1:1', '21:9'] as const;
-export const megapixels = ['0.5', '0.75', '0.92', '1.0', '1.5', '2.0'] as const;
+export const videoMegapixels = ['0.5', '0.75', '0.92', '1.0', '1.5', '2.0'] as const;
+export const imageMegapixels = [...videoMegapixels, '4.0', '6.0', '8.0', '12.0', '16.0'] as const;
+export const megapixels = imageMegapixels;
 export type Aspect = typeof aspects[number];
+export type Megapixels = typeof megapixels[number];
+
+export function megapixelsForMode(mode: RenderMode) {
+  return mode === 'H3-Image' ? imageMegapixels : videoMegapixels;
+}
+
+export function clampMegapixelsForMode(mp: string, mode: RenderMode): Megapixels {
+  const preset = megapixelsForMode(mode).find(value => value === mp);
+  if (preset !== undefined) return preset;
+  return mode !== 'H3-Image' && Number(mp) > 2 ? '2.0' : '0.92';
+}
 
 export function computeGridDimensions(aspect: Aspect, megapixels: number) {
   const [wide, high] = aspect.split(':').map(Number);

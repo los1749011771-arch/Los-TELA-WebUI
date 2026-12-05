@@ -73,6 +73,20 @@ describe('workbench storage', () => {
     });
   });
 
+  it('round-trips a 16.0 MP H3-Image draft', () => {
+    const state: WorkbenchState = { ...fallback, draft: { ...fallback.draft, mode: 'H3-Image', mp: '16.0' } };
+
+    saveWorkbenchState(state);
+
+    expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it.each(['T2VA', 'FL2VA', 'Ref2VA'] as const)('falls back for an image-only preset saved in %s', mode => {
+    entries.set(key, JSON.stringify({ draft: { mode, mp: '16.0' } }));
+
+    expect(loadWorkbenchState(fallback).draft).toMatchObject({ mode, mp: fallback.draft.mp });
+  });
+
   it.each(['{', 'null', '[]', '42'])('falls back for unusable saved JSON (%s)', raw => {
     entries.set(key, raw);
     expect(loadWorkbenchState(fallback)).toEqual(fallback);

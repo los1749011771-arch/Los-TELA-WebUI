@@ -1,10 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { alignFrames, aspects, buildCliPreview, computeGridDimensions, formatRenderDuration, framesToSeconds, megapixels, secondsToAlignedFrames } from '../src/lib/math';
+import {
+  alignFrames, aspects, buildCliPreview, clampMegapixelsForMode, computeGridDimensions, formatRenderDuration,
+  framesToSeconds, megapixels, megapixelsForMode, secondsToAlignedFrames,
+} from '../src/lib/math';
 import type { RenderRequest } from '../src/api/client';
 
 describe('resolution', () => {
-  it('offers megapixel presets from 0.5 through 2.0 MP', () => {
-    expect(megapixels).toEqual(['0.5', '0.75', '0.92', '1.0', '1.5', '2.0']);
+  it.each(['T2VA', 'FL2VA', 'Ref2VA'] as const)('caps %s presets at 2.0 MP', mode => {
+    expect(megapixelsForMode(mode)).toEqual(['0.5', '0.75', '0.92', '1.0', '1.5', '2.0']);
+    expect(clampMegapixelsForMode('16.0', mode)).toBe('2.0');
+    expect(clampMegapixelsForMode('1.5', mode)).toBe('1.5');
+    expect(clampMegapixelsForMode('invalid', mode)).toBe('0.92');
+  });
+
+  it('supports image presets through 16.0 MP', () => {
+    expect(megapixelsForMode('H3-Image')).toEqual([
+      '0.5', '0.75', '0.92', '1.0', '1.5', '2.0', '4.0', '6.0', '8.0', '12.0', '16.0',
+    ]);
+    expect(clampMegapixelsForMode('16.0', 'H3-Image')).toBe('16.0');
+    expect(clampMegapixelsForMode('20.0', 'H3-Image')).toBe('0.92');
   });
 
   it('snaps each aspect and megapixel preset to the 32px grid', () => {
@@ -23,6 +37,7 @@ describe('resolution', () => {
     }
     expect(computeGridDimensions('16:9', 0.92)).toEqual({ width: 1280, height: 704 });
     expect(computeGridDimensions('16:9', 2.0)).toEqual({ width: 1888, height: 1056 });
+    expect(computeGridDimensions('16:9', 16.0)).toEqual({ width: 5344, height: 3008 });
   });
 });
 

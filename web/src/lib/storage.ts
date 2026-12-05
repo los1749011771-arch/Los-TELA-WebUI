@@ -1,7 +1,7 @@
 import type { LoraSelection, MediaKind, ModelDefaults, UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
-import { alignFrames, aspects, megapixels } from './math';
+import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode } from './math';
 
 const storageKey = 'tela-webui:workbench:v1';
 
@@ -42,12 +42,13 @@ function numericInput(value: unknown, min: number, whole = true): string | undef
 
 function loadDraft(value: unknown, fallback: Draft): Draft {
   const draft = record(value);
+  const mode = choice(draft.mode, ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image']) ?? fallback.mode;
   return {
-    mode: choice(draft.mode, ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image']) ?? fallback.mode,
+    mode,
     prompt: string(draft.prompt) ?? fallback.prompt,
     negativePrompt: string(draft.negativePrompt) ?? fallback.negativePrompt,
     aspect: choice(draft.aspect, aspects) ?? fallback.aspect,
-    mp: choice(draft.mp, megapixels) ?? fallback.mp,
+    mp: choice(draft.mp, megapixelsForMode(mode)) ?? clampMegapixelsForMode(fallback.mp, mode),
     frames: integer(draft.frames, 5) && alignFrames(draft.frames) === draft.frames ? draft.frames : fallback.frames,
     sampler: choice(draft.sampler, ['lcm', 'euler', 'piflow']) ?? fallback.sampler,
     steps: numericInput(draft.steps, 1) ?? fallback.steps,
