@@ -64,6 +64,32 @@ describe('scanModels', () => {
     expect(result.loras).toEqual([]);
   });
 
+  it('scans only MiniMax H3 safetensors directly in the flat model directories', async () => {
+    const paths = await Promise.all([
+      'diffusion_models/MiniMaxH3_ref2va.safetensors',
+      'diffusion_models/minimax-h3-image-int4.safetensors',
+      'vae/minimax_h3_video_vae_int8_convrot.safetensors',
+      'vae/MiniMax-H3_audio_vae.safetensors',
+      'vae/minimax_h3_image_vae.safetensors',
+    ].map(fixture));
+    await Promise.all([
+      ...['Krea2', 'Z-Image', 'Qwen-Image-2.1', 'MOSS-IMAGE', 'RelayVSR'].flatMap(name =>
+        [`diffusion_models/${name}.safetensors`, `vae/${name}_video_vae.safetensors`]),
+      'diffusion_models/unlisted/minimax_h3.safetensors',
+      'vae/unlisted/minimax_h3_video_vae.safetensors',
+      'diffusion_models/minimax_h3.bin',
+      'loras/minimax_h3.safetensors',
+    ].map(fixture));
+    const result = await scanModels(base);
+    expect(result.checkpoints.map(asset => asset.absPath).sort()).toEqual(paths.slice(0, 2).sort());
+    expect(result.videoVaes.map(asset => asset.absPath)).toEqual([paths[2]]);
+    expect(result.audioVaes.map(asset => asset.absPath)).toEqual([paths[3]]);
+    expect(result.imageVaes.map(asset => asset.absPath)).toEqual([paths[4]]);
+    expect(result.defaults.image.checkpoint).toBe(paths[1]);
+    expect(result.defaults.image.imageVae).toBe(paths[4]);
+    expect(result.loras).toEqual([]);
+  });
+
   it('reports an unavailable model directory', async () => {
     const result = await scanModels(join(base, 'missing'));
     expect(result.warnings).toHaveLength(1);

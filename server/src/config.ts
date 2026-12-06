@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,10 +8,12 @@ import type { Config, VramBudget } from './types.js';
 const sourceDir = dirname(fileURLToPath(import.meta.url));
 export const repoDir = resolve(sourceDir, sourceDir.split(/[\\/]/).at(-2) === 'dist' ? '../../..' : '../..');
 export const dataDir = join(repoDir, 'data');
+export const standaloneModelsDir = join(repoDir, 'models');
+const comfyModelsDir = 'E:\\ComfyUI-aki-v3\\ComfyUI\\models';
 export const vramBudgets = ['auto', '6gb', '8gb', '12gb', '16gb', '24gb'] as const satisfies readonly VramBudget[];
 
 export const defaultConfig: Config = {
-  modelsDir: 'E:\\ComfyUI-aki-v3\\ComfyUI\\models',
+  modelsDir: existsSync(comfyModelsDir) ? comfyModelsDir : standaloneModelsDir,
   outputsDir: join(repoDir, 'outputs'),
   uploadsDir: join(repoDir, 'uploads'),
   telaPath: join(repoDir, 'bin', 'tela', 'tela.exe'),

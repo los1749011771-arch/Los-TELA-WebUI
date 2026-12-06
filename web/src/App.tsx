@@ -6,11 +6,12 @@ import {
 import { useJobStream } from './api/useJobStream';
 import { Composition } from './components/Composition';
 import { Modal } from './components/controls';
+import { ModelSetupModal } from './components/ModelSetupModal';
 import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
 import { alignFrames, clampMegapixelsForMode, computeGridDimensions } from './lib/math';
-import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from './lib/storage';
+import { clearWorkbenchState, loadStandaloneDir, loadWorkbenchState, saveStandaloneDir, saveWorkbenchState, type WorkbenchState } from './lib/storage';
 
 const defaultWorkbench: WorkbenchState = {
   draft: {
@@ -37,6 +38,8 @@ export default function App() {
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [settings, setSettings] = useState<Config>();
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [standaloneDir, setStandaloneDir] = useState(loadStandaloneDir);
   const [deleting, setDeleting] = useState<JobRecord>();
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -127,10 +130,10 @@ export default function App() {
   };
 
   async function render() {
-    const validation = !request.prompt.trim() ? 'Enter a positive prompt.'
-      : draft.mode === 'FL2VA' && !request.firstFrame ? 'Add a first frame to render in FL2VA.'
-      : draft.mode === 'Ref2VA' && !refs?.some(ref => ref.kind !== 'audio') ? 'Add at least one image or video reference.'
-      : !image && draft.audioMode === 'custom' && !request.audio ? 'Add an external audio file.'
+    const validation = !request.prompt.trim() ? '请输入正向提示词。'
+      : draft.mode === 'FL2VA' && !request.firstFrame ? '请为 FL2VA 添加首帧。'
+      : draft.mode === 'Ref2VA' && !refs?.some(ref => ref.kind !== 'audio') ? '请至少添加一张参考图片或一段参考视频。'
+      : !image && draft.audioMode === 'custom' && !request.audio ? '请添加外部音频文件。'
       : '';
     if (validation) { setError(validation); return; }
     setError('');
@@ -165,12 +168,31 @@ export default function App() {
     finally { setDeleteBusy(false); }
   }
 
+  const needsModels = models && (!models.checkpoints.length || !models.videoVaes.length || !models.textEncoders.length);
+
+  function openModelSetup() {
+    if (config) setSetupOpen(true);
+    else void api.config().then(value => {
+      setConfig(value);
+      setSetupOpen(true);
+    }).catch(error => setConnectionError(errorMessage(error)));
+  }
+
   return <div className="app-shell">
     <UtilityBar health={health} doctor={doctor} doctorError={doctorError} locked={Boolean(active) || busy}
       onSettings={() => { if (config) setSettings(config); else void api.config().then(setSettings).catch(error => setConnectionError(errorMessage(error))); }}
-      onRelease={async () => (await api.freeVram()).message} />
+      onModelSetup={openModelSetup}
+      onRelease={async () => {
+        const result = await api.freeVram();
+        return result.message === 'Tela is idle' ? 'Tela 当前空闲。'
+          : health?.engineMode === 'mock' ? '演示显存已释放。' : '显存已释放。';
+      }} />
     {connectionError && <div className="connection banner error" role="alert">
-      <span>Could not load the workbench. {connectionError}</span><button type="button" className="small" onClick={() => void refresh()}>Retry</button>
+      <span>工作台加载失败。{connectionError}</span><button type="button" className="small" onClick={() => void refresh()}>重试</button>
+    </div>}
+    {needsModels && <div className="connection model-setup-banner">
+      <span>当前模型目录缺少核心模型。可共享已有模型，或按清单下载。</span>
+      <button type="button" className="small" onClick={openModelSetup}>打开模型向导</button>
     </div>}
     <div className="workbench">
       <ModelRail models={models} image={image} selection={selection}
@@ -200,6 +222,15 @@ export default function App() {
       <Monitor {...dimensions} job={displayed} jobs={jobs} stream={displayStream} loaded={historyLoaded}
         onSelect={setSelected} onDelete={job => { setDeleteError(''); setDeleting(job); }} />
     </div>
+    {setupOpen && config && <ModelSetupModal config={config} models={models} standaloneDir={standaloneDir}
+      onClose={() => setSetupOpen(false)}
+      onPathChanged={(next, scanned) => {
+        setConfig(next);
+        setModels(scanned);
+        void api.doctor().then(result => { setDoctor(result); setDoctorError(false); }, () => setDoctorError(true));
+      }}
+      onModelsScanned={setModels}
+      onStandaloneInitialized={dir => { setStandaloneDir(dir); saveStandaloneDir(dir); }} />}
     {settings && <SettingsDialog initial={settings} onClose={() => setSettings(undefined)}
       onSave={async next => {
         const saved = await api.saveConfig(next);
@@ -209,12 +240,12 @@ export default function App() {
         }));
         void refresh();
       }} />}
-    {deleting && <Modal title="Delete History Entry" onClose={() => { if (!deleteBusy) setDeleting(undefined); }}>
+    {deleting && <Modal title="删除历史记录" onClose={() => { if (!deleteBusy) setDeleting(undefined); }}>
       <div className="dialog-body stack">
-        <p>Remove this {deleting.request.mode} render from history?</p>
+        <p>要从历史记录中移除这条 {deleting.request.mode} 生成记录吗？</p>
         {deleteError && <p className="banner error" role="alert">{deleteError}</p>}
-        <div className="dialog-actions"><button type="button" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>Keep Entry</button>
-          <button type="button" className="danger" disabled={deleteBusy} onClick={() => void deleteJob()}>{deleteBusy ? 'Deleting…' : 'Delete Entry'}</button></div>
+        <div className="dialog-actions"><button type="button" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>保留记录</button>
+          <button type="button" className="danger" disabled={deleteBusy} onClick={() => void deleteJob()}>{deleteBusy ? '正在删除…' : '删除记录'}</button></div>
       </div>
     </Modal>}
   </div>;

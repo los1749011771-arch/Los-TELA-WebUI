@@ -1,15 +1,16 @@
 import { useId, useState } from 'react';
 import { ChevronDown, Layers3, Search } from 'lucide-react';
 import type { LoraSelection, ModelDefaults, RenderRequest, ScannedModels } from '../api/client';
-import { Select, Segments } from './controls';
-import { budgets } from './UtilityBar';
+import { localizeScanWarning } from '../lib/locale';
+import { clearFieldError, localizeInvalidField, Select, Segments } from './controls';
+import { budgetOptions } from './UtilityBar';
 
 export const modelFields = [
-  ['checkpoint', 'checkpoints', 'DiT checkpoint'],
-  ['textEncoder', 'textEncoders', 'Text encoder'],
-  ['videoVae', 'videoVaes', 'Video VAE'],
-  ['audioVae', 'audioVaes', 'Audio VAE'],
-  ['imageVae', 'imageVaes', 'Image VAE'],
+  ['checkpoint', 'checkpoints', 'DiT 底模'],
+  ['textEncoder', 'textEncoders', '文本编码器'],
+  ['videoVae', 'videoVaes', '视频 VAE'],
+  ['audioVae', 'audioVaes', '音频 VAE'],
+  ['imageVae', 'imageVaes', '图像 VAE'],
 ] as const;
 
 export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap'>;
@@ -34,32 +35,32 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
     setLoras(loras.map(lora => lora.absPath === path ? { ...lora, ...patch } : lora));
   }
 
-  return <aside className="model-rail" aria-label="Models and weights">
-    <div className="panel-head rail-desktop"><h2><Layers3 aria-hidden="true" /> Models &amp; Weights</h2></div>
+  return <aside className="model-rail" aria-label="模型与权重">
+    <div className="panel-head rail-desktop"><h2><Layers3 aria-hidden="true" /> 模型与权重</h2></div>
     <button type="button" className="rail-toggle" aria-controls={contentsId} aria-expanded={open} onClick={() => setOpen(!open)}>
-      <Layers3 aria-hidden="true" /> Models &amp; Weights <ChevronDown aria-hidden="true" />
+      <Layers3 aria-hidden="true" /> 模型与权重 <ChevronDown aria-hidden="true" />
     </button>
     <div id={contentsId} className={`rail-content ${open ? 'rail-open' : ''}`}>
-      <section className="panel-section stack" aria-label="Model selectors">
+      <section className="panel-section stack" aria-label="模型选择">
         {modelFields.map(([key, category, label]) => {
           const assets = models?.[category].filter(asset => category === 'checkpoints'
             ? asset.group === group || asset.group === 'shared' : true) ?? [];
           return <Select key={key} label={label} value={selection[key] ?? ''} onChange={value => setModel(key, value)}
             options={[
-              { value: '', label: 'Engine default' },
-              ...(key === 'imageVae' ? [{ value: 'auto', label: 'auto' }, { value: 'off', label: 'off' }] : []),
+              { value: '', label: '引擎默认' },
+              ...(key === 'imageVae' ? [{ value: 'auto', label: '自动' }, { value: 'off', label: '关闭' }] : []),
               ...assets.map(asset => ({ value: asset.absPath, label: shortModelLabel(asset.displayName) })),
             ]} />;
         })}
         {models?.warnings.length ? <details className="disclosure scan-warnings">
-          <summary>Model scan warnings ({models.warnings.length})</summary>
-          <ul>{models.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+          <summary>模型扫描警告（{models.warnings.length}）</summary>
+          <ul>{models.warnings.map((warning, index) => <li key={index}>{localizeScanWarning(warning)}</li>)}</ul>
         </details> : null}
       </section>
       <section className="panel-section stack" aria-labelledby="lora-title">
-        <div className="section-head"><h3 id="lora-title">LoRA Stack</h3><span className="muted mono">{loras.length} active</span></div>
+        <div className="section-head"><h3 id="lora-title">LoRA 挂载列表</h3><span className="muted mono">已挂载 {loras.length} 项</span></div>
         <label className="search">
-          <Search aria-hidden="true" /><input name="loraSearch" type="search" aria-label="Search LoRAs" placeholder="Search LoRAs…" value={query} onChange={event => setQuery(event.target.value)} />
+          <Search aria-hidden="true" /><input name="loraSearch" type="search" aria-label="搜索 LoRA" placeholder="搜索 LoRA…" value={query} onChange={event => setQuery(event.target.value)} />
         </label>
         <div className="lora-list">
           {visibleLoras.map(asset => {
@@ -73,37 +74,40 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
               </label>
               {lora && <div className="lora-options stack">
                 <label className="field">
-                  <span className="section-head"><span className="label">Strength<span className="sr-only"> for {asset.displayName}</span></span>
+                  <span className="section-head"><span className="label">权重强度<span className="sr-only"> · {asset.displayName}</span></span>
                     <span className="mono">{(lora.strength ?? 1).toFixed(2)}</span></span>
                   <input type="range" min={0} max={2} step={0.01} value={lora.strength ?? 1}
                     onChange={event => changeLora(lora.absPath, { strength: Number(event.target.value) })} />
                 </label>
-                <Segments label={`Mode for ${asset.displayName}`} value={lora.mode ?? 'fold'} options={['fold', 'branch', 'ref']}
+                <Segments label={`作用方式 · ${asset.displayName}`} value={lora.mode ?? 'fold'} options={['fold', 'branch', 'ref']}
+                  labels={{ fold: 'fold 融合', branch: 'branch 旁路', ref: 'ref 对照' }}
                   onChange={mode => changeLora(lora.absPath, { mode })} />
+                <p className="field-note">{{ fold: '将 LoRA 融入底模权重。', branch: '在推理时单独应用 LoRA。', ref: '将 LoRA 用作参考分支。' }[lora.mode ?? 'fold']}</p>
               </div>}
             </div>;
           })}
-          {!visibleLoras.length && <p className="muted empty-list">{!models ? 'Waiting for model scan…' : groupLoras.length ? 'No matching LoRAs.' : 'No compatible LoRAs found.'}</p>}
+          {!visibleLoras.length && <p className="muted empty-list">{!models ? '正在扫描模型…' : groupLoras.length ? '未找到匹配的 LoRA。' : '未找到兼容的 LoRA。'}</p>}
         </div>
       </section>
       <details className="panel-section disclosure">
-        <summary>Advanced Acceleration &amp; VRAM</summary>
+        <summary>高级加速与显存控制</summary>
         <div className="stack disclosure-content">
-          <Select label="DiT quantization" value={acceleration.quant ?? 'auto'} options={['auto', 'nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16']} onChange={quant => setAcceleration({ quant })} />
-          <Select label="VRAM budget" value={acceleration.vramBudget ?? '16gb'} options={budgets} onChange={vramBudget => setAcceleration({ vramBudget })} />
-          <button type="button" className="small" aria-pressed={acceleration.vramBudget === '12gb'} onClick={() => setAcceleration({ vramBudget: '12gb' })}>Use 12 GB Fallback</button>
+          <Select label="DiT 量化精度" value={acceleration.quant ?? 'auto'} options={[{ value: 'auto', label: '自动' }, 'nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16']} onChange={quant => setAcceleration({ quant })} />
+          <Select label="显存预算" value={acceleration.vramBudget ?? '16gb'} options={budgetOptions} onChange={vramBudget => setAcceleration({ vramBudget })} />
+          <button type="button" className="small" aria-pressed={acceleration.vramBudget === '12gb'} onClick={() => setAcceleration({ vramBudget: '12gb' })}>12 GB 保底切换</button>
           <div className="fields two">
-            <Select label="Spark" value={acceleration.spark ?? 'off'} options={['off', 'on']} onChange={spark => setAcceleration({ spark })} />
-            <Select label="Step cache" value={acceleration.stepCache ?? 'off'} options={['off', 'reuse', 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
+            <Select label="Spark 稀疏加速" value={acceleration.spark ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} onChange={spark => setAcceleration({ spark })} />
+            <Select label="步间缓存 (Step Cache)" value={acceleration.stepCache ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'reuse', label: 'reuse 复用' }, 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
           </div>
-          <fieldset>
-            <legend className="label">MultiDiffusion window</legend>
+          <fieldset onInvalidCapture={localizeInvalidField} onInput={clearFieldError}>
+            <legend className="label">MultiDiffusion 分窗</legend>
             <div className="fields two">
-              <label className="field"><span className="label">Frames</span><input name="windowFrames" type="number" min={0} step={1} form="render-form"
-                value={acceleration.windowFrames ?? ''} placeholder="Auto" onChange={event => setAcceleration({ windowFrames: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
-              <label className="field"><span className="label">Overlap</span><input name="windowOverlap" type="number" min={0} step={1} form="render-form"
-                value={acceleration.windowOverlap ?? ''} placeholder="Auto" onChange={event => setAcceleration({ windowOverlap: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
+              <label className="field"><span className="label">单窗帧数</span><input name="windowFrames" type="number" min={0} step={1} form="render-form"
+                value={acceleration.windowFrames ?? ''} placeholder="自动" onChange={event => setAcceleration({ windowFrames: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
+              <label className="field"><span className="label">重叠帧数</span><input name="windowOverlap" type="number" min={0} step={1} form="render-form"
+                value={acceleration.windowOverlap ?? ''} placeholder="自动" onChange={event => setAcceleration({ windowOverlap: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
             </div>
+            <p className="field-note">长剧情建议留空，避免分窗内容重复。</p>
           </fieldset>
         </div>
       </details>

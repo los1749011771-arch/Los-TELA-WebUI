@@ -1,13 +1,15 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
-import { type ConfigStore, hasCode, InputError } from '../config.js';
+import { modelCatalog } from '../catalog.js';
+import { type ConfigStore, hasCode, InputError, isObject, standaloneModelsDir } from '../config.js';
 import { type JobQueue } from '../jobs.js';
 import { engineState, freeVram, getTelaVersion, isServeRunning, runDoctor } from '../runner.js';
-import { scanModels } from '../scanner.js';
+import { h3ModelSubdirs, modelCategories, scanModels } from '../scanner.js';
 import { buildUploadFilename, writableStoragePath } from '../storage.js';
 import { mediaKind } from '../tela-args.js';
 
@@ -15,6 +17,68 @@ const uploadLimit = 512 * 1024 * 1024;
 const outputName = /^[^<>:"/\\|?*\x00-\x1f]+\.(?:mp4|png)$/i;
 const uploadName = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.[a-z0-9]{1,8}$/;
 const legacyUploadName = /^[\da-f-]{36}-[^<>:"/\\|?*\x00-\x1f]+$/i;
+
+async function ensureModelSubdir(root: string, subdir: string): Promise<string> {
+  let directory = root;
+  for (const segment of subdir.split('/')) {
+    directory = join(directory, segment);
+    try {
+      await mkdir(directory);
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw error;
+    }
+    // lstat rejects links and junctions before creating any children.
+    if (!(await lstat(directory)).isDirectory()) {
+      throw new InputError('Model subdirectories must be directories inside the models root');
+    }
+  }
+  return directory;
+}
+
+const folderPickerScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+try {
+  $dialog.Description = 'Select the Tela WebUI models folder'
+  if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::WriteLine($dialog.SelectedPath)
+  }
+} finally {
+  $dialog.Dispose()
+}
+`;
+
+function pickFolder(): Promise<string> {
+  return new Promise((resolvePath, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', folderPickerScript], {
+      shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', code => {
+      if (code === 0) resolvePath(stdout.replace(/\r?\n$/, ''));
+      else reject(new Error(`Folder picker failed (${code}): ${stderr.trim()}`));
+    });
+  });
+}
+
+function openFolder(directory: string): Promise<void> {
+  return new Promise((opened, reject) => {
+    const child = spawn('explorer.exe', [directory], {
+      shell: false, detached: true, windowsHide: true, stdio: 'ignore',
+    });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      opened();
+    });
+  });
+}
 
 async function regularMediaRoot(directory: string, filename: string): Promise<string | undefined> {
   try {
@@ -47,6 +111,58 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
   app.get('/api/config', () => configStore.get());
   app.put<{ Body: unknown }>('/api/config', request => configStore.update(request.body));
   app.get('/api/models', () => scanModels(configStore.get().modelsDir));
+  app.get('/api/models/catalog', async () => {
+    const { modelsDir } = configStore.get();
+    const models = await scanModels(modelsDir);
+    const filenames = new Set(modelCategories.flatMap(category =>
+      models[category].map(asset => basename(asset.absPath).toLowerCase()),
+    ));
+    const items = modelCatalog.map(entry => ({ ...entry, installed: filenames.has(entry.filename.toLowerCase()) }));
+    return { modelsDir, items };
+  });
+
+  app.post<{ Body: unknown }>('/api/models/init-dir', async request => {
+    const body = request.body;
+    if (body !== undefined && !isObject(body)) throw new InputError('Expected a directory setup object');
+    const dir = body?.dir === undefined ? standaloneModelsDir : body.dir;
+    if (typeof dir !== 'string' || !isAbsolute(dir) || dir.includes('\0')) {
+      throw new InputError('dir must be an absolute path');
+    }
+    const modelsDir = resolve(dir);
+    await mkdir(modelsDir, { recursive: true });
+    if (!(await lstat(modelsDir)).isDirectory()) throw new InputError('Models path must be a directory');
+    for (const subdir of h3ModelSubdirs) await ensureModelSubdir(modelsDir, subdir);
+    const models = await scanModels(modelsDir);
+    const config = await configStore.update({ modelsDir });
+    return { config, models };
+  });
+
+  app.post('/api/system/pick-folder', async (_request, reply) => {
+    if (process.platform !== 'win32') return reply.code(501).send({ message: 'Folder picker requires Windows' });
+    const path = await pickFolder();
+    return path ? { cancelled: false, path } : { cancelled: true };
+  });
+
+  app.post<{ Body: unknown }>('/api/system/open-folder', async (request, reply) => {
+    const body = request.body;
+    if (!isObject(body) || (body.kind !== 'models' && body.kind !== 'outputs')) {
+      throw new InputError('kind must be models or outputs');
+    }
+    const { kind, subdir } = body;
+    if (subdir !== undefined &&
+        (kind !== 'models' || typeof subdir !== 'string' || !h3ModelSubdirs.includes(subdir))) {
+      throw new InputError('Invalid folder subdirectory');
+    }
+    if (process.platform !== 'win32') return reply.code(501).send({ message: 'Opening folders requires Windows' });
+    const config = configStore.get();
+    let directory = kind === 'models' ? config.modelsDir : config.outputsDir;
+    if (kind === 'outputs') directory = await writableStoragePath(directory, config);
+    await mkdir(directory, { recursive: true });
+    const root = await realpath(directory);
+    const target = subdir === undefined ? root : await ensureModelSubdir(root, subdir);
+    await openFolder(target);
+    return { ok: true };
+  });
 
   app.post('/api/uploads', async (request, reply) => {
     const upload = await request.file({ limits: { fileSize: uploadLimit, files: 1 } });

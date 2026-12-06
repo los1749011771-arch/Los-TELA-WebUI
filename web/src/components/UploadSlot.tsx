@@ -31,11 +31,11 @@ export function UploadSlot({ label, kinds, items, onChange, onBusy, multiple = f
       const selected = Array.from(files).slice(0, multiple ? files.length : 1);
       const results = await Promise.allSettled(selected.map(async file => {
         const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-        if (!allowed.includes(extension)) throw new Error(`Unsupported file: ${file.name}`);
+        if (!allowed.includes(extension)) throw new Error(`不支持的文件格式：${file.name}`);
         return api.upload(file);
       }));
       const uploads = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
-      const failures = results.flatMap(result => result.status === 'rejected' ? [errorMessage(result.reason)] : []);
+      const failures = results.flatMap(result => result.status === 'rejected' ? [errorMessage(result.reason, '上传失败，请重试。')] : []);
       if (uploads.length) onChange(multiple ? [...items, ...uploads] : uploads);
       if (failures.length) setError(failures.join(' · '));
     } finally {
@@ -53,7 +53,7 @@ export function UploadSlot({ label, kinds, items, onChange, onBusy, multiple = f
       onDragOver={event => { event.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={event => { event.preventDefault(); setDrag(false); void upload(event.dataTransfer.files); }}>
-      <Upload aria-hidden="true" /><span><strong>{busy ? 'Uploading…' : label}</strong>{hint && <small>{hint}</small>}</span>
+      <Upload aria-hidden="true" /><span><strong>{busy ? '正在上传…' : label}</strong>{hint && <small>{hint}</small>}</span>
     </button>
     {items.length > 0 && <ul className="media-chips">
       {items.map(item => {
@@ -63,7 +63,7 @@ export function UploadSlot({ label, kinds, items, onChange, onBusy, multiple = f
           {item.kind === 'video' && <Film aria-hidden="true" />}
           {item.kind === 'audio' && <AudioLines aria-hidden="true" />}
           <a href={item.url} target="_blank" rel="noreferrer" title={name}>{name}</a>
-          <button className="icon-button" type="button" disabled={busy} aria-label={`Remove ${name}`}
+          <button className="icon-button" type="button" disabled={busy} aria-label={`移除 ${name}`}
             onClick={() => onChange(items.filter(media => media.id !== item.id))}><X aria-hidden="true" /></button>
         </li>;
       })}

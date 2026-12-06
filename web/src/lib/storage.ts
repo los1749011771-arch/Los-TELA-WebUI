@@ -129,6 +129,24 @@ function loadAcceleration(value: unknown, fallback: Acceleration): Acceleration 
   return acceleration;
 }
 
+const standaloneDirKey = 'tela-webui.standalone-models-dir';
+
+export function loadStandaloneDir(): string | undefined {
+  try {
+    return localStorage.getItem(standaloneDirKey) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveStandaloneDir(path: string): void {
+  try {
+    localStorage.setItem(standaloneDirKey, path);
+  } catch {
+    // The initialized path remains available for this session.
+  }
+}
+
 export function loadWorkbenchState(fallback: WorkbenchState): WorkbenchState {
   try {
     const raw = localStorage.getItem(storageKey);

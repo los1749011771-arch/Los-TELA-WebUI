@@ -7,9 +7,13 @@ export const modelCategories = ['checkpoints', 'textEncoders', 'videoVaes', 'aud
 
 interface ScanRoot {
   segments: string[];
-  group: ModelGroup;
+  group: ModelGroup | ((name: string) => ModelGroup);
   classify: (name: string) => ModelCategory | undefined;
+  flat?: true;
 }
+
+const h3Filename = /minimax[_-]?h3/i;
+const flatGroup = (name: string) => /minimax[_-]?h3[_-]?image/i.test(name) ? 'image' : 'video';
 
 const roots: ScanRoot[] = [
   { segments: ['diffusion_models', 'minimax_h3'], group: 'video', classify: () => 'checkpoints' },
@@ -20,7 +24,13 @@ const roots: ScanRoot[] = [
   { segments: ['loras', 'MiniMaxH3'], group: 'video', classify: () => 'loras' },
   { segments: ['loras', 'Pika_H3'], group: 'video', classify: () => 'loras' },
   { segments: ['loras', 'H3-IMAGE'], group: 'image', classify: () => 'loras' },
+  { segments: ['diffusion_models'], flat: true, group: flatGroup,
+    classify: name => h3Filename.test(name) ? 'checkpoints' : undefined },
+  { segments: ['vae'], flat: true, group: flatGroup,
+    classify: name => h3Filename.test(name) ? classifyVae(name, 'videoVaes') : undefined },
 ];
+
+export const h3ModelSubdirs = roots.filter(root => !root.flat).map(root => root.segments.join('/'));
 
 function classifyVae(name: string, fallback: ModelCategory): ModelCategory | undefined {
   if (/audio[-_]?vae|vae[-_]?audio/i.test(name)) return 'audioVaes';
@@ -91,7 +101,7 @@ export async function scanModels(modelsDir: string): Promise<ScannedModels> {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const absPath = join(directory, entry.name);
         if (entry.isDirectory()) {
-          await walk(absPath, root);
+          if (!root.flat) await walk(absPath, root);
           continue;
         }
         if (!entry.isFile() || !/\.safetensors$/i.test(entry.name)) continue;
@@ -102,7 +112,7 @@ export async function scanModels(modelsDir: string): Promise<ScannedModels> {
           if (stat.isFile()) {
             models[category].push({
               absPath, displayName: relative(base, absPath).split(sep).join('/'),
-              sizeBytes: stat.size, category, group: root.group,
+              sizeBytes: stat.size, category, group: typeof root.group === 'function' ? root.group(entry.name) : root.group,
             });
           }
         } catch (error) {

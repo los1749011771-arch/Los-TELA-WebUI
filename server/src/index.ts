@@ -2,11 +2,18 @@ import fastify from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { ConfigStore, dataDir, repoDir } from './config.js';
 import { JobQueue } from './jobs.js';
 import { registerRoutes } from './routes/index.js';
 
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isApiRequest(url: string): boolean {
+  const path = url.split('?', 1)[0];
+  return path === '/api' || path?.startsWith('/api/') === true;
+}
 
 function localOrigin(origin: string): boolean {
   try {
@@ -31,6 +38,24 @@ export async function createServer(directory = dataDir) {
   });
   await app.register(multipart);
   await app.register(fastifyStatic, { root: repoDir, serve: false, acceptRanges: true, cacheControl: false });
+  const webDist = join(repoDir, 'web', 'dist');
+  if (existsSync(join(webDist, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: webDist,
+      decorateReply: false,
+      allowedPath: (_path, _root, request) => !isApiRequest(request.url),
+    });
+    app.setNotFoundHandler((request, reply) => {
+      if (request.method === 'GET' && !isApiRequest(request.url)) {
+        return reply.code(200).sendFile('index.html', webDist);
+      }
+      return reply.code(404).send({
+        message: `Route ${request.method}:${request.url} not found`,
+        error: 'Not Found',
+        statusCode: 404,
+      });
+    });
+  }
   registerRoutes(app, config, jobs);
   return app;
 }

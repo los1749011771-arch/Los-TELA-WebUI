@@ -41,15 +41,15 @@ export function formatRenderDuration(startedAt?: string, finishedAt?: string): s
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return undefined;
 
   const seconds = (end - start) / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  if (seconds < 60) return `${seconds.toFixed(1)} 秒`;
 
   const wholeSeconds = Math.floor(seconds);
   const secs = String(wholeSeconds % 60).padStart(2, '0');
   const minutes = Math.floor(wholeSeconds / 60);
-  if (minutes < 60) return `${minutes}m ${secs}s`;
+  if (minutes < 60) return `${minutes} 分 ${secs} 秒`;
 
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ${String(minutes % 60).padStart(2, '0')}m ${secs}s`;
+  return `${hours} 小时 ${String(minutes % 60).padStart(2, '0')} 分 ${secs} 秒`;
 }
 
 // PowerShell passes literal arguments in single quotes and escapes apostrophes by doubling them.

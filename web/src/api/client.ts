@@ -2,6 +2,10 @@ import type {
   Config, DoctorResponse, JobRecord, MediaKind, RenderRequest, ScannedModels, SseEvent,
 } from '../../../server/src/types';
 
+import { localizeError } from '../lib/locale';
+
+export { localizeError as errorMessage };
+
 export type {
   Config, DoctorResponse, JobRecord, LoraSelection, MediaKind, ModelAsset, ModelDefaults,
   RenderMode, RenderRequest, ScannedModels, SseEvent, VramBudget,
@@ -26,15 +30,36 @@ export interface UploadedMedia {
   url: string;
 }
 
+export interface ModelCatalogItem {
+  id: string;
+  name: string;
+  categoryLabel: string;
+  sizeLabel: string;
+  targetSubdir: string;
+  filename: string;
+  required: boolean;
+  description: string;
+  officialUrl: string;
+  mirrorUrl: string;
+  installed: boolean;
+}
+
+export interface ModelCatalog {
+  modelsDir: string;
+  items: ModelCatalogItem[];
+}
+
+type FolderSelection = { cancelled: true } | { cancelled: false; path: string };
+
 type VramResult = { ok: boolean; freedAt: string | null; message: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const response = await fetch(`/api${path}`, init).catch(() => { throw new Error('无法连接本地服务，请确认服务已启动。'); });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const message = body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
-      ? body.message : `Request failed (HTTP ${response.status})`;
-    throw new Error(message);
+      ? body.message : `请求失败（HTTP ${response.status}）`;
+    throw new Error(localizeError(message, `请求失败（HTTP ${response.status}），请检查设置后重试。`));
   }
   return response.status === 204 ? undefined as T : response.json();
 }
@@ -52,6 +77,12 @@ export const api = {
   config: () => request<Config>('/config'),
   saveConfig: (config: Partial<Config>) => request<Config>('/config', json('PUT', config)),
   models: () => request<ScannedModels>('/models'),
+  modelCatalog: () => request<ModelCatalog>('/models/catalog'),
+  initModelsDir: (dir?: string) =>
+    request<{ config: Config; models: ScannedModels }>('/models/init-dir', json('POST', { dir })),
+  pickFolder: () => request<FolderSelection>('/system/pick-folder', { method: 'POST' }),
+  openFolder: (kind: 'models' | 'outputs', subdir?: string) =>
+    request<{ ok: boolean }>('/system/open-folder', json('POST', { kind, subdir })),
   upload(file: File) {
     const body = new FormData();
     body.append('file', file);
@@ -80,5 +111,4 @@ export const api = {
     return () => source.close();
   },
 };
-
-export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+;
