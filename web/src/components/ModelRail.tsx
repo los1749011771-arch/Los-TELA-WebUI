@@ -148,7 +148,7 @@ export function ModelRail({ models, image, frames, selection, setModel, loras, s
           <button type="button" className="small" aria-pressed={acceleration.vramBudget === '12gb'} onClick={() => setAcceleration({ vramBudget: '12gb' })}>12 GB 保底切换</button>
           <div className="fields two">
             <Select label="Spark 稀疏加速" value={acceleration.spark ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} onChange={spark => setAcceleration({ spark })} />
-            <Select label="步间缓存 (Step Cache)" value={acceleration.stepCache ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'reuse', label: 'reuse 复用' }, 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
+            <Select label="步间缓存" value={acceleration.stepCache ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'reuse', label: 'reuse 复用' }, 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
           </div>
           <fieldset onInvalidCapture={localizeInvalidField} onInput={event => {
             clearFieldError(event);
