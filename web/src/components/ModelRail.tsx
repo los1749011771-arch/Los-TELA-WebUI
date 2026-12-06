@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { ChevronDown, Layers3, Search } from 'lucide-react';
 import type { LoraSelection, ModelDefaults, RenderRequest, ScannedModels } from '../api/client';
 import { localizeScanWarning } from '../lib/locale';
+import { resolveWindowPreset, windowPresets, type WindowPreset } from '../lib/math';
 import { clearFieldError, localizeInvalidField, Select, Segments } from './controls';
 import { budgetOptions } from './UtilityBar';
 
@@ -13,7 +14,18 @@ export const modelFields = [
   ['imageVae', 'imageVaes', '图像 VAE'],
 ] as const;
 
-export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap'>;
+export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap'> & {
+  windowPreset?: WindowPreset;
+};
+
+const windowPresetLabels: Record<WindowPreset, string> = {
+  auto: '引擎自动',
+  single: '单窗不重复（多镜头剧情推荐）',
+  balanced: '均衡分窗（省显存 · 连续长镜头）',
+  smooth: '丝滑长窗（少接缝 · 平顺过渡）',
+  custom: '自定义数值',
+};
+const windowPresetOptions = windowPresets.map(value => ({ value, label: windowPresetLabels[value] }));
 
 function shortModelLabel(displayName: string): string {
   const base = displayName.split('/').pop() ?? displayName;
@@ -51,8 +63,8 @@ function LoraStrength({ name, strength, onChange }: {
   </div>;
 }
 
-export function ModelRail({ models, image, selection, setModel, loras, setLoras, acceleration, setAcceleration }: {
-  models?: ScannedModels; image: boolean; selection: ModelDefaults;
+export function ModelRail({ models, image, frames, selection, setModel, loras, setLoras, acceleration, setAcceleration }: {
+  models?: ScannedModels; image: boolean; frames: number; selection: ModelDefaults;
   setModel: (key: keyof ModelDefaults, value: string) => void; loras: LoraSelection[];
   setLoras: (loras: LoraSelection[]) => void; acceleration: Acceleration; setAcceleration: (patch: Acceleration) => void;
 }) {
@@ -62,6 +74,18 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
   const group = image ? 'image' : 'video';
   const groupLoras = models?.loras.filter(asset => asset.group === group || asset.group === 'shared') ?? [];
   const visibleLoras = groupLoras.filter(asset => asset.displayName.toLowerCase().includes(query.trim().toLowerCase()));
+  const windowPreset = acceleration.windowPreset ?? 'auto';
+  const { windowFrames, windowOverlap, estimatedWindows, hint } = resolveWindowPreset(
+    windowPreset, frames, acceleration.windowFrames, acceleration.windowOverlap,
+  );
+  const windowSummary = estimatedWindows === 1 ? `单窗直出 · ${frames} 帧`
+    : estimatedWindows === undefined ? ''
+    : `预计 ${estimatedWindows} 窗 · 单窗 ${windowFrames} 帧` + (windowOverlap === undefined ? '' : ` · 重叠 ${windowOverlap} 帧`);
+
+  function changeWindow(key: 'windowFrames' | 'windowOverlap', value: string) {
+    setAcceleration({ windowPreset: 'custom', windowFrames, windowOverlap, [key]: value === '' ? undefined : Number(value) });
+  }
+
   function changeLora(path: string, patch: Partial<LoraSelection>) {
     setLoras(loras.map(lora => lora.absPath === path ? { ...lora, ...patch } : lora));
   }
@@ -126,15 +150,26 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
             <Select label="Spark 稀疏加速" value={acceleration.spark ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} onChange={spark => setAcceleration({ spark })} />
             <Select label="步间缓存 (Step Cache)" value={acceleration.stepCache ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'reuse', label: 'reuse 复用' }, 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
           </div>
-          <fieldset onInvalidCapture={localizeInvalidField} onInput={clearFieldError}>
+          <fieldset onInvalidCapture={localizeInvalidField} onInput={event => {
+            clearFieldError(event);
+            if (event.target instanceof HTMLSelectElement) {
+              for (const input of event.currentTarget.querySelectorAll('input')) input.setCustomValidity('');
+            }
+          }}>
             <legend className="label">MultiDiffusion 分窗</legend>
-            <div className="fields two">
-              <label className="field"><span className="label">单窗帧数</span><input name="windowFrames" type="number" min={0} step={1} form="render-form"
-                value={acceleration.windowFrames ?? ''} placeholder="自动" onChange={event => setAcceleration({ windowFrames: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
-              <label className="field"><span className="label">重叠帧数</span><input name="windowOverlap" type="number" min={0} step={1} form="render-form"
-                value={acceleration.windowOverlap ?? ''} placeholder="自动" onChange={event => setAcceleration({ windowOverlap: event.target.value === '' ? undefined : Number(event.target.value) })} /></label>
-            </div>
-            <p className="field-note">长剧情建议留空，避免分窗内容重复。</p>
+            {image ? <p className="field-note">图像模式仅生成 1 帧，无需分窗。</p> : <div className="stack window-controls">
+              <Select label="分窗预设" value={windowPreset} options={windowPresetOptions}
+                onChange={windowPreset => setAcceleration({ windowPreset })} />
+              <div className="fields two">
+                <label className="field"><span className="label">单窗帧数</span><input name="windowFrames" type="number" min={0} step={1} form="render-form"
+                  inputMode="numeric" autoComplete="off" value={windowFrames ?? ''} placeholder="自动" onChange={event => changeWindow('windowFrames', event.target.value)} /></label>
+                <label className="field"><span className="label">重叠帧数</span><input name="windowOverlap" type="number" min={0} step={1} form="render-form"
+                  inputMode="numeric" autoComplete="off" value={windowOverlap ?? ''} placeholder="自动" onChange={event => changeWindow('windowOverlap', event.target.value)} /></label>
+              </div>
+              <p className="window-telemetry" role="status">
+                {windowSummary && <><strong>{windowSummary}</strong> — </>}{hint}
+              </p>
+            </div>}
           </fieldset>
         </div>
       </details>

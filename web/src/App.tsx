@@ -10,7 +10,7 @@ import { ModelSetupModal } from './components/ModelSetupModal';
 import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
-import { alignFrames, clampMegapixelsForMode, computeGridDimensions } from './lib/math';
+import { alignFrames, clampMegapixelsForMode, computeGridDimensions, resolveWindowPreset } from './lib/math';
 import { clearWorkbenchState, loadStandaloneDir, loadWorkbenchState, saveStandaloneDir, saveWorkbenchState, type WorkbenchState } from './lib/storage';
 
 const defaultWorkbench: WorkbenchState = {
@@ -21,7 +21,7 @@ const defaultWorkbench: WorkbenchState = {
   media: {},
   modelPicks: { video: {}, image: {} },
   loraPicks: { video: [], image: [] },
-  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off' },
+  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off', windowPreset: 'auto' },
 };
 
 export default function App() {
@@ -103,6 +103,10 @@ export default function App() {
   }
   const loras = loraPicks[group].filter(lora => models?.loras.some(asset => asset.absPath === lora.absPath));
   const dimensions = computeGridDimensions(draft.aspect, Number(draft.mp));
+  const frames = alignFrames(draft.frames, draft.mode);
+  const { windowFrames, windowOverlap } = image ? {} : resolveWindowPreset(
+    acceleration.windowPreset ?? 'auto', frames, acceleration.windowFrames, acceleration.windowOverlap,
+  );
   const refs = (image ? media.image : draft.mode === 'Ref2VA' ? media.refs : undefined)
     ?.map(({ absPath, kind }) => ({ absPath, kind }));
   const request: RenderRequest = {
@@ -110,7 +114,7 @@ export default function App() {
     mode: draft.mode,
     prompt: draft.prompt,
     negativePrompt: draft.negativePrompt || undefined,
-    frames: alignFrames(draft.frames, draft.mode),
+    frames,
     checkpoint: selection.checkpoint || undefined,
     textEncoder: selection.textEncoder || undefined,
     videoVae: selection.videoVae || undefined,
@@ -125,7 +129,11 @@ export default function App() {
     steps: Number(draft.steps),
     cfg: Number(draft.cfg),
     seed: Number(draft.seed),
-    ...acceleration,
+    quant: acceleration.quant,
+    spark: acceleration.spark,
+    stepCache: acceleration.stepCache,
+    windowFrames,
+    windowOverlap,
     vramBudget: acceleration.vramBudget ?? config?.defaultVramBudget ?? '16gb',
   };
 
@@ -195,7 +203,7 @@ export default function App() {
       <button type="button" className="small" onClick={openModelSetup}>打开模型向导</button>
     </div>}
     <div className="workbench">
-      <ModelRail models={models} image={image} selection={selection}
+      <ModelRail models={models} image={image} frames={frames} selection={selection}
         setModel={(key, value) => setWorkbench(previous => ({
           ...previous, modelPicks: { ...previous.modelPicks, [group]: { ...previous.modelPicks[group], [key]: value } },
         }))}

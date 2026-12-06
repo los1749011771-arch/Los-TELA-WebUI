@@ -4,8 +4,10 @@ export const aspects = ['16:9', '9:16', '1:1', '21:9'] as const;
 export const videoMegapixels = ['0.5', '0.75', '0.92', '1.0', '1.5', '2.0'] as const;
 export const imageMegapixels = [...videoMegapixels, '4.0', '6.0', '8.0', '12.0', '16.0'] as const;
 export const megapixels = imageMegapixels;
+export const windowPresets = ['auto', 'single', 'balanced', 'smooth', 'custom'] as const;
 export type Aspect = typeof aspects[number];
 export type Megapixels = typeof megapixels[number];
+export type WindowPreset = typeof windowPresets[number];
 
 export function megapixelsForMode(mode: RenderMode) {
   return mode === 'H3-Image' ? imageMegapixels : videoMegapixels;
@@ -33,6 +35,40 @@ export function alignFrames(n: number, mode?: RenderMode): number {
 export const framesToSeconds = (frames: number, fps = 24) => frames / fps;
 export const secondsToAlignedFrames = (seconds: number, fps = 24, mode?: RenderMode) =>
   alignFrames(seconds * fps, mode);
+
+export function estimateWindows(totalFrames: number, windowFrames?: number, overlap?: number): number | undefined {
+  if (windowFrames === undefined) return undefined;
+  if (windowFrames <= 0 || windowFrames >= totalFrames) return 1;
+  const stride = Math.max(1, windowFrames - Math.min(overlap ?? 0, windowFrames - 1));
+  return 1 + Math.ceil((totalFrames - windowFrames) / stride);
+}
+
+export function resolveWindowPreset(preset: WindowPreset, frames: number, customFrames?: number, customOverlap?: number): {
+  windowFrames?: number; windowOverlap?: number; estimatedWindows?: number; hint: string;
+} {
+  switch (preset) {
+    case 'auto':
+      return { windowFrames: undefined, windowOverlap: undefined, estimatedWindows: undefined, hint: '由引擎按显存自动决定' };
+    case 'single':
+      return {
+        windowFrames: frames, windowOverlap: 0, estimatedWindows: 1,
+        hint: frames > 243 ? '强制单窗防重复；>10 秒建议配 0.5–0.75 MP + Spark' : '单窗一次演完，不重复剧情',
+      };
+    case 'balanced':
+      return frames <= 124
+        ? { windowFrames: undefined, windowOverlap: undefined, estimatedWindows: 1, hint: '当前 ≤5 秒，自动单窗无需切分' }
+        : { windowFrames: 124, windowOverlap: 17, estimatedWindows: estimateWindows(frames, 124, 17), hint: '适合单一连续动作/氛围长镜头' };
+    case 'smooth':
+      return frames <= 158
+        ? { windowFrames: undefined, windowOverlap: undefined, estimatedWindows: 1, hint: '当前 ≤6.6 秒，自动单窗无需切分' }
+        : { windowFrames: 158, windowOverlap: 34, estimatedWindows: estimateWindows(frames, 158, 34), hint: '重叠约 1.4 秒，窗口更少、过渡更顺' };
+    case 'custom':
+      return {
+        windowFrames: customFrames, windowOverlap: customOverlap, estimatedWindows: estimateWindows(frames, customFrames, customOverlap),
+        hint: '自定义分窗参数（留空为引擎自动）',
+      };
+  }
+}
 
 export function formatRenderDuration(startedAt?: string, finishedAt?: string): string | undefined {
   if (!startedAt || !finishedAt) return undefined;

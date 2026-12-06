@@ -208,6 +208,9 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .disclosure[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
 .disclosure > summary:hover { color: var(--accent-primary); }
 .disclosure-content, .negative textarea { margin-top: 8px; }
+.window-controls { margin-top: 5px; }
+.window-telemetry { color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.window-telemetry strong { color: var(--text-primary); font-weight: 600; }
 .scan-warnings ul { color: var(--text-secondary); overflow-wrap: anywhere; }
 .scan-warnings li + li { margin-top: 6px; }
 

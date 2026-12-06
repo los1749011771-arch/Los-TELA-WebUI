@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UploadedMedia } from '../src/api/client';
+import { windowPresets } from '../src/lib/math';
 import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from '../src/lib/storage';
 
 const key = 'tela-webui:workbench:v1';
@@ -11,7 +12,7 @@ const fallback: WorkbenchState = {
   media: {},
   modelPicks: { video: {}, image: {} },
   loraPicks: { video: [], image: [] },
-  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off' },
+  acceleration: { quant: 'auto', spark: 'off', stepCache: 'off', windowPreset: 'auto' },
 };
 
 const image: UploadedMedia = {
@@ -46,13 +47,32 @@ describe('workbench storage', () => {
       media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image] },
       modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
       loraPicks: { video: [{ absPath: stylePath, strength: 5, mode: 'branch' }], image: [{ absPath: stylePath, strength: 0.75 }] },
-      acceleration: { quant: 'nvfp4a8', vramBudget: '12gb', spark: 'on', stepCache: 'tea', windowFrames: 56, windowOverlap: 0 },
+      acceleration: { quant: 'nvfp4a8', vramBudget: '12gb', spark: 'on', stepCache: 'tea', windowPreset: 'custom', windowFrames: 56, windowOverlap: 0 },
     };
 
     saveWorkbenchState(state);
 
     expect(entries.get(key)).toBeDefined();
     expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it.each(windowPresets)('persists the %s window preset', windowPreset => {
+    const acceleration = { ...fallback.acceleration, windowPreset, windowOverlap: 0 };
+    saveWorkbenchState({ ...fallback, acceleration });
+
+    expect(loadWorkbenchState(fallback).acceleration).toStrictEqual(acceleration);
+  });
+
+  it('restores legacy window numbers as a custom preset', () => {
+    entries.set(key, JSON.stringify({ acceleration: { windowOverlap: 0 } }));
+
+    expect(loadWorkbenchState(fallback).acceleration).toMatchObject({ windowPreset: 'custom', windowOverlap: 0 });
+  });
+
+  it('falls back to auto for an invalid window preset', () => {
+    entries.set(key, JSON.stringify({ acceleration: { windowPreset: 'unknown', windowFrames: 124 } }));
+
+    expect(loadWorkbenchState(fallback).acceleration).toMatchObject({ windowPreset: 'auto', windowFrames: 124 });
   });
 
   it('ignores a saved LoRA strength above 5 while retaining the selection', () => {

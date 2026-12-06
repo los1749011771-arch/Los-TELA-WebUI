@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignFrames, aspects, buildCliPreview, clampMegapixelsForMode, computeGridDimensions, formatRenderDuration,
-  framesToSeconds, megapixels, megapixelsForMode, secondsToAlignedFrames,
+  framesToSeconds, megapixels, megapixelsForMode, resolveWindowPreset, secondsToAlignedFrames, windowPresets,
 } from '../src/lib/math';
 import type { RenderRequest } from '../src/api/client';
 
@@ -79,6 +79,48 @@ describe('render duration', () => {
     [start, '2026-12-04T23:59:59.999Z'],
   ])('omits the duration for %s to %s', (startedAt, finishedAt) => {
     expect(formatRenderDuration(startedAt, finishedAt)).toBeUndefined();
+  });
+});
+
+describe('MultiDiffusion window presets', () => {
+  it.each([
+    { frames: 124, balancedFrames: undefined, smoothFrames: undefined, balancedWindows: 1, smoothWindows: 1, customWindows: 2 },
+    { frames: 243, balancedFrames: 124, smoothFrames: 158, balancedWindows: 3, smoothWindows: 2, customWindows: 3 },
+    { frames: 362, balancedFrames: 124, smoothFrames: 158, balancedWindows: 4, smoothWindows: 3, customWindows: 5 },
+  ])('resolves all presets at $frames frames', ({ frames, balancedFrames, smoothFrames, balancedWindows, smoothWindows, customWindows }) => {
+    expect(windowPresets.map(preset => resolveWindowPreset(preset, frames, 100, 20))).toStrictEqual([
+      { windowFrames: undefined, windowOverlap: undefined, estimatedWindows: undefined, hint: '由引擎按显存自动决定' },
+      {
+        windowFrames: frames, windowOverlap: 0, estimatedWindows: 1,
+        hint: frames === 362 ? '强制单窗防重复；>10 秒建议配 0.5–0.75 MP + Spark' : '单窗一次演完，不重复剧情',
+      },
+      {
+        windowFrames: balancedFrames, windowOverlap: balancedFrames && 17, estimatedWindows: balancedWindows,
+        hint: balancedFrames ? '适合单一连续动作/氛围长镜头' : '当前 ≤5 秒，自动单窗无需切分',
+      },
+      {
+        windowFrames: smoothFrames, windowOverlap: smoothFrames && 34, estimatedWindows: smoothWindows,
+        hint: smoothFrames ? '重叠约 1.4 秒，窗口更少、过渡更顺' : '当前 ≤6.6 秒，自动单窗无需切分',
+      },
+      { windowFrames: 100, windowOverlap: 20, estimatedWindows: customWindows, hint: '自定义分窗参数（留空为引擎自动）' },
+    ]);
+  });
+
+  it('starts using smooth window flags beyond 158 frames', () => {
+    expect(resolveWindowPreset('smooth', 158)).toMatchObject({ windowFrames: undefined, windowOverlap: undefined, estimatedWindows: 1 });
+    expect(resolveWindowPreset('smooth', 175)).toMatchObject({ windowFrames: 158, windowOverlap: 34, estimatedWindows: 2 });
+  });
+
+  it.each([
+    { windowFrames: undefined, overlap: 17, windows: undefined },
+    { windowFrames: 0, overlap: 17, windows: 1 },
+    { windowFrames: 362, overlap: 17, windows: 1 },
+    { windowFrames: 124, overlap: undefined, windows: 3 },
+    { windowFrames: 124, overlap: 200, windows: 239 },
+  ])('estimates custom windows with $windowFrames frames and $overlap overlap', ({ windowFrames, overlap, windows }) => {
+    expect(resolveWindowPreset('custom', 362, windowFrames, overlap)).toMatchObject({
+      windowFrames, windowOverlap: overlap, estimatedWindows: windows,
+    });
   });
 });
 

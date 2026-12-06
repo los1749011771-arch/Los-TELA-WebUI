@@ -1,7 +1,7 @@
 import type { LoraSelection, MediaKind, ModelDefaults, UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
-import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode } from './math';
+import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, windowPresets } from './math';
 
 const storageKey = 'tela-webui:workbench:v1';
 
@@ -126,6 +126,10 @@ function loadAcceleration(value: unknown, fallback: Acceleration): Acceleration 
   if (stepCache !== undefined) acceleration.stepCache = stepCache;
   if (integer(stored.windowFrames, 0)) acceleration.windowFrames = stored.windowFrames;
   if (integer(stored.windowOverlap, 0)) acceleration.windowOverlap = stored.windowOverlap;
+  const legacyCustom = stored.windowPreset === undefined &&
+    (integer(stored.windowFrames, 0) || integer(stored.windowOverlap, 0));
+  acceleration.windowPreset = choice(stored.windowPreset, windowPresets) ??
+    (legacyCustom ? 'custom' : fallback.windowPreset ?? 'auto');
   return acceleration;
 }
 
