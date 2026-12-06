@@ -80,7 +80,7 @@ function loadLora(value: unknown): LoraSelection | undefined {
   const absPath = absolutePath(lora.absPath);
   if (!absPath) return;
   const result: LoraSelection = { absPath };
-  if (typeof lora.strength === 'number' && lora.strength >= 0 && lora.strength <= 2) result.strength = lora.strength;
+  if (typeof lora.strength === 'number' && lora.strength >= 0 && lora.strength <= 5) result.strength = lora.strength;
   const mode = choice(lora.mode, ['fold', 'branch', 'ref']);
   if (mode !== undefined) result.mode = mode;
   return result;

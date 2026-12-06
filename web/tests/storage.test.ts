@@ -45,7 +45,7 @@ describe('workbench storage', () => {
       },
       media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image] },
       modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
-      loraPicks: { video: [{ absPath: stylePath, strength: 0.75, mode: 'branch' }], image: [{ absPath: stylePath }] },
+      loraPicks: { video: [{ absPath: stylePath, strength: 5, mode: 'branch' }], image: [{ absPath: stylePath, strength: 0.75 }] },
       acceleration: { quant: 'nvfp4a8', vramBudget: '12gb', spark: 'on', stepCache: 'tea', windowFrames: 56, windowOverlap: 0 },
     };
 
@@ -53,6 +53,15 @@ describe('workbench storage', () => {
 
     expect(entries.get(key)).toBeDefined();
     expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it('ignores a saved LoRA strength above 5 while retaining the selection', () => {
+    saveWorkbenchState({
+      ...fallback,
+      loraPicks: { video: [{ absPath: stylePath, strength: 5.01, mode: 'branch' }], image: [] },
+    });
+
+    expect(loadWorkbenchState(fallback).loraPicks.video).toStrictEqual([{ absPath: stylePath, mode: 'branch' }]);
   });
 
   it('keeps valid fields in partial storage and falls back for malformed fields', () => {

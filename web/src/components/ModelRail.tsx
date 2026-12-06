@@ -20,6 +20,37 @@ function shortModelLabel(displayName: string): string {
   return base.replace(/\.safetensors$/i, '');
 }
 
+function LoraStrength({ name, strength, onChange }: {
+  name: string; strength: number; onChange: (strength: number) => void;
+}) {
+  const sliderId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return <div className="field">
+    <label className="label" htmlFor={sliderId}>权重强度<span className="sr-only"> · {name}</span></label>
+    <div className="lora-strength">
+      <input id={sliderId} type="range" min={0} max={5} step={0.01} value={strength}
+        onChange={event => {
+          setDraft(null);
+          onChange(event.currentTarget.valueAsNumber);
+        }} />
+      <input className="mono" name="loraStrength" type="number" inputMode="decimal" autoComplete="off"
+        aria-label={`输入 LoRA 权重强度 · ${name}`} min={0} max={5} step={0.05} value={draft ?? strength}
+        onChange={event => {
+          const { value, valueAsNumber } = event.currentTarget;
+          if (!Number.isFinite(valueAsNumber)) {
+            setDraft(value);
+            return;
+          }
+          const clamped = Math.min(5, Math.max(0, valueAsNumber));
+          setDraft(clamped === valueAsNumber ? value : null);
+          onChange(clamped);
+        }}
+        onBlur={() => setDraft(null)} />
+    </div>
+  </div>;
+}
+
 export function ModelRail({ models, image, selection, setModel, loras, setLoras, acceleration, setAcceleration }: {
   models?: ScannedModels; image: boolean; selection: ModelDefaults;
   setModel: (key: keyof ModelDefaults, value: string) => void; loras: LoraSelection[];
@@ -73,12 +104,8 @@ export function ModelRail({ models, image, selection, setModel, loras, setLoras,
                 <span title={asset.displayName}>{shortModelLabel(asset.displayName)}</span>
               </label>
               {lora && <div className="lora-options stack">
-                <label className="field">
-                  <span className="section-head"><span className="label">权重强度<span className="sr-only"> · {asset.displayName}</span></span>
-                    <span className="mono">{(lora.strength ?? 1).toFixed(2)}</span></span>
-                  <input type="range" min={0} max={2} step={0.01} value={lora.strength ?? 1}
-                    onChange={event => changeLora(lora.absPath, { strength: Number(event.target.value) })} />
-                </label>
+                <LoraStrength key={group} name={asset.displayName} strength={lora.strength ?? 1}
+                  onChange={strength => changeLora(lora.absPath, { strength })} />
                 <Segments label={`作用方式 · ${asset.displayName}`} value={lora.mode ?? 'fold'} options={['fold', 'branch', 'ref']}
                   labels={{ fold: 'fold 融合', branch: 'branch 旁路', ref: 'ref 对照' }}
                   onChange={mode => changeLora(lora.absPath, { mode })} />

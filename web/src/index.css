@@ -176,6 +176,14 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .lora-check { display: flex; gap: 8px; align-items: center; min-height: 35px; cursor: pointer; }
 .lora-check span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .lora-options { padding: 0 0 8px 23px; }
+.lora-strength { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem; align-items: center; gap: 8px; }
+.lora-strength input[type="number"] {
+  min-height: 28px;
+  padding: 3px 6px;
+  background: var(--bg-inset);
+  text-align: right;
+}
+.lora-strength input[type="number"]:hover { border-color: var(--border-strong); }
 .empty-list { padding: 7px 0; }
 .disclosure > summary {
   display: flex;
