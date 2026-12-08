@@ -146,6 +146,8 @@ export function Composition({ draft, update, request, config, media, setMedia, o
                   <label className="field"><span className="label">种子</span><input name={`shotSeed${index}`} type="number" min={-1} step={1} required value={shot.seed} onChange={event => update({ shots: shots.map((item, i) => i === index ? { ...item, seed: event.target.value } : item) })} /></label></div>
                 <p className="field-note mono">实际 {framesToSeconds(aligned).toFixed(2)} 秒 · {aligned} 帧（17k + 5）</p>
                 {index > 0 && <label className="check-row"><input type="checkbox" checked={shot.chain} onChange={event => update({ shots: shots.map((item, i) => i === index ? { ...item, chain: event.target.checked } : item) })} />衔接上一镜</label>}
+                {index > 0 && shot.chain && media.refs?.some(ref => ref.kind === 'image' || ref.kind === 'video') &&
+                  <p className="field-note">衔接上一镜将以上一镜尾帧作首帧，该镜自动停用原始参考图；如需同时锁脸可挂载左侧 RefMod。</p>}
               </div>;
             })}
             <button type="button" className="small storyboard-add" disabled={shots.length >= 32} onClick={() => update({ shots: [...shots, { prompt: '', frames: alignFrames(draft.frames), seed: '-1', chain: true }] })}>+ 添加镜头</button>

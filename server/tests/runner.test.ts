@@ -7,6 +7,33 @@ const baseRequest: RenderRequest = {
 };
 
 describe('buildShotsJson', () => {
+  it('keeps every ref on the first and unchained shots, but only audio on chained shots', () => {
+    const refs = [
+      { absPath: 'first.png', kind: 'image' as const },
+      { absPath: 'guide.mp4', kind: 'video' as const, size: '640x384' },
+      { absPath: 'sound.wav', kind: 'audio' as const },
+      { absPath: 'fallback.mp3' },
+    ];
+    expect(buildShotsJson({ ...baseRequest, refs, shots: [
+      { prompt: 'one', chain: true }, { prompt: 'two', chain: false }, { prompt: 'three', chain: true },
+    ] })).toEqual([
+      { prompt: 'one', chain: true, ref: ['first.png', 'guide.mp4:640x384', 'sound.wav', 'fallback.mp3'] },
+      { prompt: 'two', chain: false, ref: ['first.png', 'guide.mp4:640x384', 'sound.wav', 'fallback.mp3'] },
+      { prompt: 'three', chain: true, ref: ['sound.wav', 'fallback.mp3'] },
+    ]);
+  });
+
+  it('omits ref from a chained shot when all references are visual', () => {
+    expect(buildShotsJson({
+      ...baseRequest,
+      refs: [{ absPath: 'first.png' }, { absPath: 'guide.mp4', kind: 'video' }],
+      shots: [{ prompt: 'one' }, { prompt: 'two', chain: true }],
+    })).toEqual([
+      { prompt: 'one', ref: ['first.png', 'guide.mp4'] },
+      { prompt: 'two', chain: true },
+    ]);
+  });
+
   it('propagates plain and sized references into every shot', () => {
     const refs = [{ absPath: 'C:\\media\\first.png' }, { absPath: 'C:\\media\\second.png', size: '640x384' }];
     expect(buildShotsJson({ ...baseRequest, refs, shots: [{ prompt: 'one' }, { prompt: 'two' }] })).toEqual([

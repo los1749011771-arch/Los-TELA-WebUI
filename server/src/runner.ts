@@ -8,7 +8,7 @@ import { ensureTelaModelsBridge } from './bridge.js';
 import { errorMessage, isObject } from './config.js';
 import { createPreviewStream, rgbPreview } from './preview-stream.js';
 import { modelCategories, scanModels } from './scanner.js';
-import { buildRenderArgs } from './tela-args.js';
+import { buildRenderArgs, mediaKind } from './tela-args.js';
 import { writableStoragePath } from './storage.js';
 import type { Config, DoctorResponse, JobRecord, RenderRequest, SseEvent } from './types.js';
 
@@ -113,15 +113,20 @@ export function parseProgress(line: string): Progress | undefined {
 }
 
 export function buildShotsJson(request: RenderRequest) {
-  return (request.shots ?? []).map(shot => ({
-    prompt: shot.prompt,
-    ...(shot.promptNeg ? { prompt_neg: shot.promptNeg } : {}),
-    ...(shot.frames !== undefined ? { frames: shot.frames } : {}),
-    ...(shot.seed !== undefined ? { seed: shot.seed } : {}),
-    ...(shot.cfg !== undefined ? { cfg: shot.cfg } : {}),
-    ...(shot.chain !== undefined ? { chain: shot.chain } : {}),
-    ...(request.refs?.length ? { ref: request.refs.map(ref => (ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath)) } : {}),
-  }));
+  return (request.shots ?? []).map((shot, index) => {
+    const refs = index > 0 && shot.chain === true
+      ? request.refs?.filter(ref => (ref.kind ?? mediaKind(ref.absPath)) === 'audio')
+      : request.refs;
+    return {
+      prompt: shot.prompt,
+      ...(shot.promptNeg ? { prompt_neg: shot.promptNeg } : {}),
+      ...(shot.frames !== undefined ? { frames: shot.frames } : {}),
+      ...(shot.seed !== undefined ? { seed: shot.seed } : {}),
+      ...(shot.cfg !== undefined ? { cfg: shot.cfg } : {}),
+      ...(shot.chain !== undefined ? { chain: shot.chain } : {}),
+      ...(refs?.length ? { ref: refs.map(ref => (ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath)) } : {}),
+    };
+  });
 }
 
 function mockPreview(width: number, height: number, fraction: number) {
