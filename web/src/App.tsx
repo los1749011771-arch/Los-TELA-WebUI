@@ -110,21 +110,24 @@ export default function App() {
   const loras = loraPicks[group].filter(lora => models?.loras.some(asset => asset.absPath === lora.absPath));
   const dimensions = computeGridDimensions(draft.aspect, Number(draft.mp));
   const frames = alignFrames(draft.frames, draft.mode);
+  const multiShot = !image && Boolean(draft.shotsEnabled && draft.shots && draft.shots.length >= 2);
+  const shotFrames = multiShot ? (draft.shots ?? []).map(shot => alignFrames(shot.frames)) : [];
+  const maxShotFrames = multiShot ? Math.max(...shotFrames) : frames;
   const { windowFrames, windowOverlap } = image ? {} : resolveWindowPreset(
-    acceleration.windowPreset ?? 'auto', frames, acceleration.windowFrames, acceleration.windowOverlap,
+    acceleration.windowPreset ?? 'auto', maxShotFrames, acceleration.windowFrames, acceleration.windowOverlap,
   );
   const refs = (image ? media.image : draft.mode === 'Ref2VA' ? media.refs : undefined)
     ?.map(({ absPath, kind }) => ({ absPath, kind }));
   const activeRefmods = refmodPicks.filter(pick => refmods.some(asset => asset.absPath === pick.absPath));
-  const shots = !image && draft.shotsEnabled ? (draft.shots ?? []).map(shot => ({
-    prompt: shot.prompt, frames: alignFrames(shot.frames), seed: Number(shot.seed), chain: shot.chain,
+  const shots = multiShot ? (draft.shots ?? []).map((shot, index) => ({
+    prompt: shot.prompt, frames: shotFrames[index], seed: Number(shot.seed), chain: index > 0 && shot.chain,
   })) : undefined;
   const request: RenderRequest = {
     ...dimensions,
     mode: draft.mode,
-    prompt: draft.prompt,
+    prompt: multiShot ? '' : draft.prompt,
     negativePrompt: draft.negativePrompt || undefined,
-    frames,
+    frames: multiShot ? shotFrames[0] : frames,
     checkpoint: selection.checkpoint || undefined,
     textEncoder: selection.textEncoder || undefined,
     videoVae: selection.videoVae || undefined,
@@ -157,7 +160,7 @@ export default function App() {
   };
 
   async function render() {
-    const validation = draft.shotsEnabled && (!shots?.length || shots.some(shot => !shot.prompt.trim() || !Number.isInteger(shot.seed) || shot.seed < -1)) ? '请为每个镜头填写提示词和有效种子。'
+    const validation = multiShot && shots?.some(shot => !shot.prompt.trim() || !Number.isInteger(shot.seed) || shot.seed < -1) ? '请为每个镜头填写提示词和有效种子。'
       : !request.prompt.trim() && !shots?.length ? '请输入正向提示词。'
       : request.mask && !request.canvas ? '遮罩需要先添加底图或原视频。'
       : request.facefix && (!request.canvas || !request.mask) ? '高清修脸需要底图和遮罩。'
@@ -228,7 +231,7 @@ export default function App() {
       <button type="button" className="small" onClick={openModelSetup}>打开模型向导</button>
     </div>}
     <div className="workbench">
-      <ModelRail models={models} image={image} frames={frames} selection={selection}
+      <ModelRail models={models} image={image} frames={maxShotFrames} selection={selection}
         setModel={(key, value) => setWorkbench(previous => ({
           ...previous, modelPicks: { ...previous.modelPicks, [group]: { ...previous.modelPicks[group], [key]: value } },
         }))}

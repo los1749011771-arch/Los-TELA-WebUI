@@ -58,7 +58,11 @@ export function Composition({ draft, update, request, config, media, setMedia, o
   const [cliOpen, setCliOpen] = useState(false);
   const [copied, setCopied] = useState('');
   const [timingEdit, setTimingEdit] = useState<{ value: string; field: 'frames' | 'duration' }>();
+  const [shotTimingEdit, setShotTimingEdit] = useState<Record<number, string>>({});
   const image = draft.mode === 'H3-Image';
+  const multiShot = !image && Boolean(draft.shotsEnabled && draft.shots && draft.shots.length >= 2);
+  const shots = multiShot ? draft.shots ?? [] : [];
+  const totalShotFrames = shots.reduce((total, shot) => total + alignFrames(shot.frames), 0);
   const seconds = framesToSeconds(request.frames).toFixed(2);
   const cli = buildCliPreview(request, config);
   const slot = (key: MediaSlot) => ({ items: media[key] ?? [], onChange: (items: UploadedMedia[]) => setMedia(key, items), onBusy: onUploadBusy });
@@ -68,6 +72,25 @@ export function Composition({ draft, update, request, config, media, setMedia, o
     const number = Number(value);
     if (value && Number.isFinite(number) && number >= 0) {
       update({ frames: field === 'frames' ? alignFrames(number) : secondsToAlignedFrames(number) });
+    }
+  };
+
+  const changeShotDuration = (index: number, value: string) => {
+    setShotTimingEdit(previous => ({ ...previous, [index]: value }));
+    const seconds = Number(value);
+    if (value && Number.isFinite(seconds) && seconds >= 0) {
+      update({ shots: shots.map((shot, i) => i === index ? { ...shot, frames: secondsToAlignedFrames(seconds) } : shot) });
+    }
+  };
+
+  const removeShot = (index: number) => {
+    const remaining = shots.filter((_, i) => i !== index);
+    setShotTimingEdit({});
+    if (remaining.length <= 1) {
+      update({ shotsEnabled: false, shots: [], prompt: remaining[0]?.prompt ?? draft.prompt,
+        frames: remaining[0] ? alignFrames(remaining[0].frames) : draft.frames });
+    } else {
+      update({ shots: remaining.map((shot, i) => i === 0 ? { ...shot, chain: false } : shot) });
     }
   };
 
@@ -95,6 +118,7 @@ export function Composition({ draft, update, request, config, media, setMedia, o
         <a className="monitor-jump" href="#monitor">查看监视器</a>
         <button type="button" className="small muted" disabled={uploading} onClick={() => {
           setTimingEdit(undefined);
+          setShotTimingEdit({});
           setCopied('');
           onReset();
         }}>重置</button>
@@ -111,10 +135,30 @@ export function Composition({ draft, update, request, config, media, setMedia, o
           {draft.mode === 'Ref2VA' && <UploadSlot {...slot('refs')} label="添加参考素材" hint="支持图片、视频或音频" kinds={['image', 'video', 'audio']} multiple />}
           {image && <UploadSlot {...slot('image')} label="参考图" hint="可选 · 图片" kinds={['image']} />}
 
-          <label className="field">
-            <span className="section-head"><span className="label">正向提示词</span><span className="muted mono">{draft.prompt.length} 字符</span></span>
-            <textarea name="prompt" required={!(draft.shotsEnabled && draft.shots?.some(shot => shot.prompt.trim()))} rows={6} placeholder="描述画面、动作和声音…" value={draft.prompt} onChange={event => update({ prompt: event.target.value })} />
-          </label>
+          {multiShot ? <div className="storyboard-editor stack">
+            <div className="storyboard-heading"><h3>多镜头分镜 · 共 {shots.length} 镜</h3><span className="field-note">按镜头顺序渲染并自动拼接</span></div>
+            {shots.map((shot, index) => {
+              const aligned = alignFrames(shot.frames);
+              return <div className="shot-card" key={index}>
+                <div className="section-head"><strong>镜头 {index + 1}</strong><button type="button" className="small muted" aria-label={`删除镜头 ${index + 1}`} onClick={() => removeShot(index)}>删除</button></div>
+                <label className="field"><span className="label">镜头提示词</span><textarea name={`shotPrompt${index}`} rows={3} required placeholder="描述这个镜头的画面、动作和声音…" value={shot.prompt} onChange={event => update({ shots: shots.map((item, i) => i === index ? { ...item, prompt: event.target.value } : item) })} /></label>
+                <div className="fields two"><label className="field"><span className="label">时长（秒）</span><input name={`shotDuration${index}`} type="number" min={0} step="any" value={shotTimingEdit[index] ?? framesToSeconds(aligned).toFixed(2)} onBlur={() => setShotTimingEdit(previous => { const next = { ...previous }; delete next[index]; return next; })} onChange={event => changeShotDuration(index, event.target.value)} /></label>
+                  <label className="field"><span className="label">种子</span><input name={`shotSeed${index}`} type="number" min={-1} step={1} required value={shot.seed} onChange={event => update({ shots: shots.map((item, i) => i === index ? { ...item, seed: event.target.value } : item) })} /></label></div>
+                <p className="field-note mono">实际 {framesToSeconds(aligned).toFixed(2)} 秒 · {aligned} 帧（17k + 5）</p>
+                {index > 0 && <label className="check-row"><input type="checkbox" checked={shot.chain} onChange={event => update({ shots: shots.map((item, i) => i === index ? { ...item, chain: event.target.checked } : item) })} />衔接上一镜</label>}
+              </div>;
+            })}
+            <button type="button" className="small storyboard-add" disabled={shots.length >= 32} onClick={() => update({ shots: [...shots, { prompt: '', frames: alignFrames(draft.frames), seed: '-1', chain: true }] })}>+ 添加镜头</button>
+          </div> : <div className="prompt-editor stack">
+            <label className="field">
+              <span className="section-head"><span className="label">正向提示词</span><span className="muted mono">{draft.prompt.length} 字符</span></span>
+              <textarea name="prompt" required rows={6} placeholder="描述画面、动作和声音…" value={draft.prompt} onChange={event => update({ prompt: event.target.value })} />
+            </label>
+            {!image && <button type="button" className="small storyboard-add" onClick={() => { const frames = alignFrames(draft.frames); setShotTimingEdit({}); update({ shotsEnabled: true, shots: [
+              { prompt: draft.prompt, frames, seed: '-1', chain: false },
+              { prompt: '', frames, seed: '-1', chain: true },
+            ] }); }}>+ 添加下一个镜头</button>}
+          </div>}
           <details className="disclosure negative">
             <summary>负向提示词</summary>
             <textarea name="negativePrompt" aria-label="负向提示词" rows={3} placeholder="描述想避免的画面元素…" value={draft.negativePrompt}
@@ -136,22 +180,6 @@ export function Composition({ draft, update, request, config, media, setMedia, o
               {(!media.canvas?.length || !media.mask?.length) && <p className="field-note">修脸需要先添加底图和遮罩。</p>}
             </div>
           </details>
-          {!image && <details className="disclosure creator-disclosure">
-            <summary>多镜头分镜 {draft.shotsEnabled && <span className="status-pill">已启用 · {draft.shots?.length ?? 0} 镜</span>}</summary>
-            <div className="stack disclosure-content">
-              <label className="check-row"><input type="checkbox" checked={draft.shotsEnabled ?? false} onChange={event => update({ shotsEnabled: event.target.checked, shots: event.target.checked && !draft.shots?.length ? [{ prompt: '', frames: 124, seed: '-1', chain: false }] : draft.shots })} />启用多镜头分镜 (--shots)</label>
-              {draft.shotsEnabled && <>
-                {(draft.shots ?? []).map((shot, index) => <div className="shot-card" key={index}>
-                  <div className="section-head"><strong>镜头 {index + 1}</strong><button type="button" className="small muted" aria-label={`删除镜头 ${index + 1}`} onClick={() => update({ shots: draft.shots?.filter((_, i) => i !== index) })}>删除</button></div>
-                  <label className="field"><span className="label">镜头提示词</span><textarea name={`shotPrompt${index}`} rows={3} required value={shot.prompt} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, prompt: event.target.value } : item) })} /></label>
-                  <div className="fields two"><label className="field"><span className="label">帧数</span><input name={`shotFrames${index}`} type="number" min={5} step={1} value={shot.frames} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, frames: alignFrames(Number(event.target.value)) } : item) })} /></label>
-                    <label className="field"><span className="label">种子</span><input name={`shotSeed${index}`} type="number" min={-1} step={1} value={shot.seed} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, seed: event.target.value } : item) })} /></label></div>
-                  <label className="check-row"><input type="checkbox" checked={shot.chain} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, chain: event.target.checked } : item) })} />衔接上一镜</label>
-                </div>)}
-                <button type="button" className="small" disabled={(draft.shots?.length ?? 0) >= 32} onClick={() => update({ shots: [...(draft.shots ?? []), { prompt: '', frames: 124, seed: '-1', chain: false }] })}>+ 添加镜头</button>
-              </>}
-            </div>
-          </details>}
         </section>
 
         <section className="panel-section stack" aria-labelledby="output-title">
@@ -165,7 +193,10 @@ export function Composition({ draft, update, request, config, media, setMedia, o
               <output className="readout mono" aria-label="对齐后的输出分辨率">{request.width} × {request.height}</output>
             </div>
           </div>
-          <div className="fields two">
+          {multiShot ? <div className="storyboard-summary timing-note mono" role="status">
+            <span>共 {shots.length} 镜</span><span>预计总时长 {framesToSeconds(totalShotFrames).toFixed(2)} 秒</span>
+            <span>共 {totalShotFrames} 帧 · 时长由各镜头单独控制</span>
+          </div> : <><div className="fields two">
             <div className="field">
               <label className="label" htmlFor="frames">帧数</label>
               <div className="compound">
@@ -184,7 +215,7 @@ export function Composition({ draft, update, request, config, media, setMedia, o
                 <span className="muted mono">{image ? '—' : '秒'}</span></span>
             </label>
           </div>
-          <p className="timing-note mono" role="status">{image ? '固定为 1 帧' : `${request.frames} 帧 · ${seconds} 秒 · 按 17k + 5 对齐`}</p>
+          <p className="timing-note mono" role="status">{image ? '固定为 1 帧' : `${request.frames} 帧 · ${seconds} 秒 · 按 17k + 5 对齐`}</p></>}
         </section>
 
         <section className="panel-section stack" aria-labelledby="sample-title">

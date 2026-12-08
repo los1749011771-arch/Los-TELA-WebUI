@@ -76,7 +76,16 @@ function loadDraft(value: unknown, fallback: Draft): Draft {
     return { prompt: shot.prompt, frames: integer(shot.frames, 5) ? alignFrames(shot.frames) : 124,
       seed: numericInput(shot.seed, -1) ?? '-1', chain: shot.chain === true };
   })?.slice(0, 32) ?? fallback.shots;
-  if (shots !== undefined) loaded.shots = shots;
+  if (loaded.shotsEnabled && (!shots || shots.length < 2)) {
+    loaded.shotsEnabled = false;
+    loaded.shots = [];
+    if (shots?.length === 1) {
+      loaded.prompt = shots[0].prompt;
+      loaded.frames = shots[0].frames;
+    }
+  } else if (shots !== undefined) {
+    loaded.shots = shots.map((shot, index) => index === 0 ? { ...shot, chain: false } : shot);
+  }
   return loaded;
 }
 

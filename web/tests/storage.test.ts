@@ -45,7 +45,10 @@ describe('workbench storage', () => {
         mode: 'Ref2VA', prompt: 'A scene\nwith movement', negativePrompt: 'blur', aspect: '9:16', mp: '0.75',
         frames: 73, sampler: 'euler', steps: '14', cfg: '2.5', seed: '42', seedControl: 'fixed', audioMode: 'custom',
         maskInvert: true, maskGrow: '12', maskFeather: '8', denoise: '0.45', diffDiffusion: 'on', facefix: true,
-        shotsEnabled: true, shots: [{ prompt: 'Close-up', frames: 39, seed: '-1', chain: false }],
+        shotsEnabled: true, shots: [
+          { prompt: 'Close-up', frames: 39, seed: '-1', chain: false },
+          { prompt: 'Wide shot', frames: 73, seed: '12', chain: true },
+        ],
       },
       media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image], canvas: [image], mask: [image] },
       modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
@@ -58,6 +61,32 @@ describe('workbench storage', () => {
 
     expect(entries.get(key)).toBeDefined();
     expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it('restores a legacy multi-shot draft and keeps the first shot unchained', () => {
+    entries.set(key, JSON.stringify({ draft: { prompt: 'Old prompt', frames: 124, shotsEnabled: true,
+      shots: [
+        { prompt: 'First', frames: 39, seed: '-1', chain: true },
+        { prompt: 'Second', frames: 70, seed: '42', chain: true },
+      ] } }));
+
+    expect(loadWorkbenchState(fallback).draft).toMatchObject({
+      shotsEnabled: true, shots: [
+        { prompt: 'First', frames: 39, seed: '-1', chain: false },
+        { prompt: 'Second', frames: 73, seed: '42', chain: true },
+      ],
+    });
+  });
+
+  it.each([
+    { shots: [] },
+    { shots: [{ prompt: 'Only shot', frames: 39, seed: '-1', chain: false }] },
+  ])('normalizes a storyboard with fewer than two shots to single-shot mode', ({ shots }) => {
+      entries.set(key, JSON.stringify({ draft: { prompt: 'Original', frames: 124, shotsEnabled: true, shots } }));
+
+      expect(loadWorkbenchState(fallback).draft).toMatchObject({
+        shotsEnabled: false, shots: [], prompt: shots[0]?.prompt ?? 'Original', frames: shots[0]?.frames ?? 124,
+      });
   });
 
   it.each(seedControls)('persists the %s seed control', seedControl => {
