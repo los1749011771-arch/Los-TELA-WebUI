@@ -32,3 +32,7 @@ models/
 # OS
 .DS_Store
 Thumbs.db
+
+# Python (ComfyUI node package)
+__pycache__/
+*.pyc
