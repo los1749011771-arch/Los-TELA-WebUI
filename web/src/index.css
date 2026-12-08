@@ -231,12 +231,13 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .refmod-row.drag-over { border-color: var(--accent-primary); background: var(--accent-primary-dim); }
 .refmod-identity { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
 .refmod-handle { width: 14px; height: 14px; flex: none; color: var(--text-secondary); cursor: grab; }
+.refmod-meta-row { margin-top: 2px; }
 .refmod-picture-badge { flex: none; padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--accent-primary); font: 10px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .refmod-order-actions { display: flex; flex: none; }
 .refmod-order-actions .icon-button:disabled { opacity: .35; cursor: not-allowed; }
 .refmod-row .fields { margin-top: 8px; }
-.refmod-row .lora-check { min-width: 0; }
-.refmod-row .lora-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refmod-row .lora-check { flex: 1; min-width: 0; }
+.refmod-row .lora-check span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .refmod-dialog { width: min(540px, calc(100% - 24px)); }
 .window-controls { margin-top: 5px; }
 .window-telemetry { color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }

@@ -38,6 +38,7 @@ export default function App() {
   const [models, setModels] = useState<ScannedModels>();
   const [refmods, setRefmods] = useState<RefModAsset[]>([]);
   const [refmodModalOpen, setRefmodModalOpen] = useState(false);
+  const [editingRefMod, setEditingRefMod] = useState<RefModAsset>();
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -240,7 +241,8 @@ export default function App() {
         }))}
         refmods={refmods} refmodPicks={activeRefmods}
         setRefmodPicks={values => setWorkbench(previous => ({ ...previous, refmodPicks: values }))}
-        onCreateRefMod={() => setRefmodModalOpen(true)}
+        onCreateRefMod={() => { setEditingRefMod(undefined); setRefmodModalOpen(true); }}
+        onEditRefMod={asset => { setEditingRefMod(asset); setRefmodModalOpen(true); }}
         onDeleteRefMod={name => { void api.deleteRefMod(name).then(() => {
           const removed = refmods.find(item => item.name === name);
           setRefmods(previous => previous.filter(item => item.name !== name));
@@ -281,7 +283,10 @@ export default function App() {
       }}
       onModelsScanned={setModels}
       onStandaloneInitialized={dir => { setStandaloneDir(dir); saveStandaloneDir(dir); }} />}
-    {refmodModalOpen && <RefModModal onClose={() => setRefmodModalOpen(false)} onUploadBusy={delta => setUploadCount(previous => previous + delta)} onCreated={() => { void api.refmods().then(({ refmods }) => setRefmods(refmods)).catch(failure => setError(errorMessage(failure))); }} />}
+    {refmodModalOpen && <RefModModal editing={editingRefMod} onClose={() => setRefmodModalOpen(false)} onUploadBusy={delta => setUploadCount(previous => previous + delta)} onCreated={() => { void api.refmods().then(({ refmods }) => setRefmods(refmods)).catch(failure => setError(errorMessage(failure))); }} onSaved={(updated, previousAbsPath) => {
+      if (previousAbsPath) setWorkbench(previous => ({ ...previous, refmodPicks: previous.refmodPicks.map(item => item.absPath === previousAbsPath ? { ...item, absPath: updated.absPath } : item) }));
+      void api.refmods().then(({ refmods }) => setRefmods(refmods)).catch(failure => setError(errorMessage(failure)));
+    }} />}
     {settings && <SettingsDialog initial={settings} onClose={() => setSettings(undefined)}
       onSave={async next => {
         const saved = await api.saveConfig(next);

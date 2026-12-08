@@ -10,7 +10,7 @@ export { samplers } from '../../../server/src/types';
 export type {
   Config, DoctorResponse, JobRecord, LoraSelection, MediaKind, ModelAsset, ModelDefaults,
   RenderMode, RenderRequest, SamplerType, ScannedModels, SseEvent, VramBudget,
-  MaskOptions, StoryboardShot, RefModSelection, RefModAsset, CreateRefModPayload,
+  MaskOptions, StoryboardShot, RefModSelection, RefModAsset, RefModMediaMeta, RefModMeta, CreateRefModPayload, UpdateRefModPayload,
 } from '../../../server/src/types';
 
 export interface Health {
@@ -82,6 +82,8 @@ export const api = {
   refmods: () => request<{ refmods: import('../../../server/src/types').RefModAsset[] }>('/refmods'),
   createRefMod: (payload: import('../../../server/src/types').CreateRefModPayload) =>
     request<{ refmod: import('../../../server/src/types').RefModAsset }>('/refmods', json('POST', payload)),
+  updateRefMod: (originalName: string, payload: import('../../../server/src/types').UpdateRefModPayload) =>
+    request<{ refmod: import('../../../server/src/types').RefModAsset }>(`/refmods/${encodeURIComponent(originalName)}`, json('PUT', payload)),
   deleteRefMod: (name: string) => request<{ ok: boolean }>(`/refmods/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   modelCatalog: () => request<ModelCatalog>('/models/catalog'),
   initModelsDir: (dir?: string) =>

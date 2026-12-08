@@ -59,7 +59,9 @@ export interface LoraSelection {
 export interface MaskOptions { absPath: string; invert?: boolean; grow?: number; feather?: number }
 export interface StoryboardShot { prompt: string; promptNeg?: string; frames?: number; seed?: number; cfg?: number; chain?: boolean }
 export interface RefModSelection { absPath: string; strength?: number; copies?: number }
-export interface RefModAsset { name: string; absPath: string; sizeBytes: number; modifiedAt: string }
+export interface RefModMediaMeta { absPath: string; filename?: string; originalName?: string; kind?: MediaKind; url?: string; size?: string }
+export interface RefModMeta { refs: RefModMediaMeta[]; mask?: RefModMediaMeta; concept?: string; retention?: string; description?: string }
+export interface RefModAsset { name: string; absPath: string; sizeBytes: number; modifiedAt: string; meta?: RefModMeta }
 export interface CreateRefModPayload {
   name: string;
   refs: RenderReference[];
@@ -69,7 +71,10 @@ export interface CreateRefModPayload {
   mask?: string;
   size?: string;
   dtype?: 'f32' | 'f16' | 'bf16';
+  refMeta?: RefModMediaMeta[];
+  maskMeta?: RefModMediaMeta;
 }
+export interface UpdateRefModPayload extends Omit<CreateRefModPayload, 'refs'> { refs?: RenderReference[] }
 
 export interface RenderRequest {
   mode: RenderMode;

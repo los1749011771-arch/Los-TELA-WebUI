@@ -62,7 +62,7 @@ export function UploadSlot({ label, kinds, items, onChange, onBusy, multiple = f
           {item.kind === 'image' && <img src={item.url} width={28} height={24} alt="" />}
           {item.kind === 'video' && <Film aria-hidden="true" />}
           {item.kind === 'audio' && <AudioLines aria-hidden="true" />}
-          <a href={item.url} target="_blank" rel="noreferrer" title={name}>{name}</a>
+          {item.url ? <a href={item.url} target="_blank" rel="noreferrer" title={name}>{name}</a> : <span title={name}>{name}</span>}
           <button className="icon-button" type="button" disabled={busy} aria-label={`移除 ${name}`}
             onClick={() => onChange(items.filter(media => media.id !== item.id))}><X aria-hidden="true" /></button>
         </li>;

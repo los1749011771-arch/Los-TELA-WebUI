@@ -40,6 +40,7 @@ const messages: Record<string, string> = {
   'Server shutting down': '本地服务正在关闭。',
   'Invalid RefMod name': 'RefMod 名称仅支持英文字母、数字、下划线 _ 或短横线 -（最多 64 字符）。',
   'RefMod name already exists': '该 RefMod 名称已存在，请更换名称。',
+  'RefMod not found': '未找到该 RefMod。',
   'RefMod description must use ASCII characters only': '描述仅支持英文 ASCII 字符，请改用英文或留空。',
   'RefMod requires at least one reference': '请至少添加一项参考素材。',
 };
