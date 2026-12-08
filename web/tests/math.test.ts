@@ -1,9 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignFrames, aspects, buildCliPreview, clampMegapixelsForMode, computeGridDimensions, formatRenderDuration,
-  framesToSeconds, megapixels, megapixelsForMode, resolveWindowPreset, secondsToAlignedFrames, windowPresets,
+  framesToSeconds, MAX_SEED, megapixels, megapixelsForMode, nextSeedAfterRender, resolveRenderSeed,
+  resolveWindowPreset, secondsToAlignedFrames, windowPresets,
 } from '../src/lib/math';
 import type { RenderRequest } from '../src/api/client';
+
+describe('render seeds', () => {
+  const rng = () => 73;
+
+  it.each([0, 42, MAX_SEED])('uses the valid seed %i', seed => {
+    expect(resolveRenderSeed(String(seed), rng)).toBe(seed);
+  });
+
+  it.each(['', ' ', '-1', '1.5', '4x', '0x10', 'Infinity', String(MAX_SEED + 1)])('rolls a seed for invalid input %j', rawSeed => {
+    expect(resolveRenderSeed(rawSeed, rng)).toBe(73);
+  });
+
+  it('advances the seed according to the selected mode', () => {
+    expect(nextSeedAfterRender(42, 'fixed', rng)).toBe(42);
+    expect(nextSeedAfterRender(42, 'increment', rng)).toBe(43);
+    expect(nextSeedAfterRender(42, 'decrement', rng)).toBe(41);
+    expect(nextSeedAfterRender(42, 'randomize', rng)).toBe(73);
+  });
+
+  it('wraps at both ends of the allowed range', () => {
+    expect(nextSeedAfterRender(MAX_SEED, 'increment')).toBe(0);
+    expect(nextSeedAfterRender(0, 'decrement')).toBe(MAX_SEED);
+  });
+});
 
 describe('resolution', () => {
   it.each(['T2VA', 'FL2VA', 'Ref2VA'] as const)('caps %s presets at 2.0 MP', mode => {

@@ -75,6 +75,8 @@ svg { width: 15px; height: 15px; flex: none; stroke-width: 1.7; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; align-content: start; }
 .fields { display: grid; gap: 10px; align-items: start; }
 .fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.fields.seed-fields { align-items: start; row-gap: 5px; }
+.seed-fields .field-note { grid-column: 1 / -1; }
 .fields.three, .fields.geometry { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -407,6 +409,8 @@ progress::-webkit-progress-value { background: var(--accent-primary); }
   border-top: 1px solid var(--border-subtle);
 }
 .meta-values { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-secondary); font-size: 11px; min-width: 0; }
+.meta-seed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.reuse-seed { padding-inline: 6px; font-family: var(--font-sans); }
 .log-drawer { flex: none; padding: 0 12px; border-top: 1px solid var(--border-subtle); }
 .log-drawer summary { min-height: 38px; }
 .terminal {

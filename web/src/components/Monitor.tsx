@@ -23,9 +23,10 @@ const stages: Record<string, string> = {
   mux: '写入成片', 'Writing output': '写入成片',
 };
 
-export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, onDelete }: {
+export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, onDelete, onReuseSeed }: {
   job?: JobRecord; jobs: JobRecord[]; stream: Stream; width: number; height: number; loaded: boolean;
   onSelect: (id: string) => void; onDelete: (job: JobRecord) => void;
+  onReuseSeed: (seed: number) => void;
 }) {
   const running = Boolean(job && isActive(job));
   const [clock, setClock] = useState(Date.now);
@@ -67,7 +68,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
   const elapsed = startedAt ? Math.max(0, Math.floor((clock - Date.parse(startedAt)) / 1000)) : 0;
   const renderDuration = formatRenderDuration(startedAt, job?.finishedAt);
   const dimension = job?.request ?? { width, height };
-  const requestSeed = job?.request.seed ?? -1;
+  const requestSeed = job?.request.seed;
 
   return <section id="monitor" className="monitor" aria-labelledby="monitor-title" tabIndex={-1}>
     <div className="panel-head">
@@ -111,7 +112,11 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
         {job && <>
           <span>{image ? '1 帧' : `${durationFormat.format(mediaDuration && mediaDuration.id === job.id
             ? mediaDuration.seconds : framesToSeconds(job.request.frames))} 秒`}</span>
-          <span>Seed {requestSeed < 0 ? '随机' : requestSeed}</span>
+          {requestSeed !== undefined && <span className="meta-seed">
+            <span>Seed {requestSeed === -1 ? '随机' : requestSeed}</span>
+            {requestSeed >= 0 && <button type="button" className="small muted reuse-seed"
+              onClick={() => onReuseSeed(requestSeed)}>复用种子</button>}
+          </span>}
         </>}
         {renderDuration !== undefined && <span className="whitespace-nowrap">耗时 {renderDuration}</span>}
       </div>

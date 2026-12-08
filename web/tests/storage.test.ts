@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UploadedMedia } from '../src/api/client';
-import { windowPresets } from '../src/lib/math';
+import { MAX_SEED, seedControls, windowPresets } from '../src/lib/math';
 import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from '../src/lib/storage';
 
 const key = 'tela-webui:workbench:v1';
 const fallback: WorkbenchState = {
   draft: {
     mode: 'T2VA', prompt: '', negativePrompt: '', aspect: '16:9', mp: '0.92', frames: 124,
-    sampler: 'lcm', steps: '8', cfg: '1', seed: '-1', audioMode: 'generate',
+    sampler: 'lcm', steps: '8', cfg: '1', seed: '19', seedControl: 'randomize', audioMode: 'generate',
   },
   media: {},
   modelPicks: { video: {}, image: {} },
@@ -42,7 +42,7 @@ describe('workbench storage', () => {
     const state: WorkbenchState = {
       draft: {
         mode: 'Ref2VA', prompt: 'A scene\nwith movement', negativePrompt: 'blur', aspect: '9:16', mp: '0.75',
-        frames: 73, sampler: 'euler', steps: '14', cfg: '2.5', seed: '42', audioMode: 'custom',
+        frames: 73, sampler: 'euler', steps: '14', cfg: '2.5', seed: '42', seedControl: 'fixed', audioMode: 'custom',
       },
       media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image] },
       modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
@@ -54,6 +54,18 @@ describe('workbench storage', () => {
 
     expect(entries.get(key)).toBeDefined();
     expect(loadWorkbenchState(fallback)).toStrictEqual(state);
+  });
+
+  it.each(seedControls)('persists the %s seed control', seedControl => {
+    saveWorkbenchState({ ...fallback, draft: { ...fallback.draft, seed: '0', seedControl } });
+
+    expect(loadWorkbenchState(fallback).draft).toMatchObject({ seed: '0', seedControl });
+  });
+
+  it.each(['-1', '', '1.5', String(MAX_SEED + 1)])('migrates invalid saved seed %j to a concrete seed', seed => {
+    entries.set(key, JSON.stringify({ draft: { seed, seedControl: 'unknown' } }));
+
+    expect(loadWorkbenchState(fallback).draft).toMatchObject({ seed: '19', seedControl: 'randomize' });
   });
 
   it.each(windowPresets)('persists the %s window preset', windowPreset => {

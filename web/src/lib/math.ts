@@ -1,5 +1,30 @@
 import type { Config, RenderMode, RenderRequest } from '../api/client';
 
+export const seedControls = ['randomize', 'fixed', 'increment', 'decrement'] as const;
+export type SeedControl = typeof seedControls[number];
+
+export const MAX_SEED = 2_147_483_647;
+
+export function randomSeed(): number {
+  return Math.floor(Math.random() * (MAX_SEED + 1));
+}
+
+export function resolveRenderSeed(rawSeed: string, rng = randomSeed): number {
+  const text = rawSeed.trim();
+  const seed = Number(text);
+  return /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)
+    && Number.isInteger(seed) && seed >= 0 && seed <= MAX_SEED ? seed : rng();
+}
+
+export function nextSeedAfterRender(usedSeed: number, control: SeedControl, rng = randomSeed): number {
+  switch (control) {
+    case 'fixed': return usedSeed;
+    case 'increment': return usedSeed >= MAX_SEED ? 0 : usedSeed + 1;
+    case 'decrement': return usedSeed <= 0 ? MAX_SEED : usedSeed - 1;
+    case 'randomize': return rng();
+  }
+}
+
 export const aspects = ['16:9', '9:16', '1:1', '21:9'] as const;
 export const videoMegapixels = ['0.5', '0.75', '0.92', '1.0', '1.5', '2.0'] as const;
 export const imageMegapixels = [...videoMegapixels, '4.0', '6.0', '8.0', '12.0', '16.0'] as const;

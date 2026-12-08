@@ -1,11 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import { ChevronDown, Clapperboard, Copy, Dices, Minus, Play, Plus, Square, Terminal } from 'lucide-react';
 import { errorMessage, type Config, type RenderMode, type RenderRequest, type UploadedMedia } from '../api/client';
-import { alignFrames, aspects, buildCliPreview, framesToSeconds, megapixelsForMode, secondsToAlignedFrames, type Aspect, type Megapixels } from '../lib/math';
+import { alignFrames, aspects, buildCliPreview, framesToSeconds, MAX_SEED, megapixelsForMode, randomSeed, secondsToAlignedFrames, seedControls, type Aspect, type Megapixels, type SeedControl } from '../lib/math';
 import { clearFieldError, localizeInvalidField, Segments, Select } from './controls';
 import { UploadSlot } from './UploadSlot';
 
 const modes = ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image'] as const;
+const seedControlLabels: Record<SeedControl, string> = {
+  randomize: '随机', fixed: '固定', increment: '增加', decrement: '减少',
+};
+const seedControlNotes: Record<SeedControl, string> = {
+  randomize: '下次生成使用新的随机种子。',
+  fixed: '下次生成沿用本次种子。',
+  increment: '下次种子加 1，达到上限后回到 0。',
+  decrement: '下次种子减 1，达到 0 后回到上限。',
+};
+
 export type MediaSlot = 'first' | 'last' | 'refs' | 'image' | 'audio';
 export type Media = Partial<Record<MediaSlot, UploadedMedia[]>>;
 export type AudioMode = 'generate' | 'forced' | 'none' | 'custom';
@@ -20,6 +30,7 @@ export interface Draft {
   steps: string;
   cfg: string;
   seed: string;
+  seedControl: SeedControl;
   audioMode: AudioMode;
 }
 
@@ -137,20 +148,32 @@ export function Composition({ draft, update, request, config, media, setMedia, o
             <label className="field"><span className="label">步数</span><input name="steps" type="number" required min={1} value={draft.steps} onChange={event => update({ steps: event.target.value })} /></label>
             <label className="field"><span className="label">CFG</span><input name="cfg" type="number" required min={0} step="any" value={draft.cfg} onChange={event => update({ cfg: event.target.value })} /></label>
           </div>
-          <div className="fields two">
+          <div className="fields two seed-fields">
             <div className="field"><label className="label" htmlFor="seed">Seed 随机种子</label>
               <div className="compound seed">
-                <input id="seed" name="seed" type="number" required min={-1} max={Number.MAX_SAFE_INTEGER} value={draft.seed} onChange={event => update({ seed: event.target.value })} />
+                <input id="seed" name="seed" className="tabular-nums" type="number" required min={0} max={MAX_SEED} value={draft.seed} onChange={event => update({ seed: event.target.value })} />
                 <button type="button" className="icon-button" aria-label="生成新种子" title="生成新种子"
-                  onClick={() => update({ seed: String(crypto.getRandomValues(new Uint32Array(1))[0]) })}><Dices aria-hidden="true" /></button>
+                  onClick={() => update({ seed: String(randomSeed()) })}><Dices aria-hidden="true" /></button>
               </div>
-              <span className="muted field-note">−1 表示生成时随机选取种子</span>
             </div>
-            {!image && <Select label="音频模式" value={draft.audioMode} options={[
+            <label className="field">
+              <span className="label">生成后种子</span>
+              <select name="seedControl" value={draft.seedControl} aria-describedby="seed-control-note"
+                onChange={event => {
+                  const control = seedControls.find(option => option === event.target.value);
+                  if (control) update({ seedControl: control });
+                }}>
+                {seedControls.map(control => <option key={control} value={control}>{seedControlLabels[control]}</option>)}
+              </select>
+            </label>
+            <p id="seed-control-note" className="field-note">{seedControlNotes[draft.seedControl]}</p>
+          </div>
+          {!image && <div className="fields two">
+            <Select label="音频模式" value={draft.audioMode} options={[
               { value: 'generate', label: '自动生成' }, { value: 'forced', label: '强制生成' },
               { value: 'none', label: '静音' }, { value: 'custom', label: '使用外部音频' },
-            ]} onChange={audioMode => update({ audioMode })} />}
-          </div>
+            ]} onChange={audioMode => update({ audioMode })} />
+          </div>}
           {!image && draft.audioMode === 'custom' && <UploadSlot {...slot('audio')} label="外部音频" hint="必填 · 音频" kinds={['audio']} />}
         </section>
       </div>

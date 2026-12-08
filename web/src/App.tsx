@@ -10,22 +10,22 @@ import { ModelSetupModal } from './components/ModelSetupModal';
 import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
-import { alignFrames, clampMegapixelsForMode, computeGridDimensions, resolveWindowPreset } from './lib/math';
+import { alignFrames, clampMegapixelsForMode, computeGridDimensions, nextSeedAfterRender, randomSeed, resolveRenderSeed, resolveWindowPreset } from './lib/math';
 import { clearWorkbenchState, loadStandaloneDir, loadWorkbenchState, saveStandaloneDir, saveWorkbenchState, type WorkbenchState } from './lib/storage';
 
-const defaultWorkbench: WorkbenchState = {
+const createDefaultWorkbench = (): WorkbenchState => ({
   draft: {
     mode: 'T2VA', prompt: '', negativePrompt: '', aspect: '16:9', mp: '0.92', frames: 124,
-    sampler: 'lcm', steps: '8', cfg: '1', seed: '-1', audioMode: 'generate',
+    sampler: 'lcm', steps: '8', cfg: '1', seed: String(randomSeed()), seedControl: 'randomize', audioMode: 'generate',
   },
   media: {},
   modelPicks: { video: {}, image: {} },
   loraPicks: { video: [], image: [] },
   acceleration: { quant: 'auto', spark: 'off', stepCache: 'off', windowPreset: 'auto' },
-};
+});
 
 export default function App() {
-  const [workbench, setWorkbench] = useState(() => loadWorkbenchState(defaultWorkbench));
+  const [workbench, setWorkbench] = useState(() => loadWorkbenchState(createDefaultWorkbench()));
   const { draft, media, modelPicks, loraPicks, acceleration } = workbench;
   const lastSaved = useRef(workbench);
   const [uploadCount, setUploadCount] = useState(0);
@@ -62,6 +62,7 @@ export default function App() {
   }, [workbench]);
 
   function resetWorkbench() {
+    const defaultWorkbench = createDefaultWorkbench();
     lastSaved.current = defaultWorkbench;
     setWorkbench(defaultWorkbench);
     clearWorkbenchState();
@@ -128,7 +129,7 @@ export default function App() {
     sampler: draft.sampler,
     steps: Number(draft.steps),
     cfg: Number(draft.cfg),
-    seed: Number(draft.seed),
+    seed: resolveRenderSeed(draft.seed, () => -1),
     quant: acceleration.quant,
     spark: acceleration.spark,
     stepCache: acceleration.stepCache,
@@ -147,7 +148,10 @@ export default function App() {
     setError('');
     setBusy(true);
     try {
-      const { job } = await api.render(request);
+      const usedSeed = resolveRenderSeed(draft.seed);
+      const { job } = await api.render({ ...request, seed: usedSeed });
+      const seed = String(nextSeedAfterRender(usedSeed, draft.seedControl));
+      setWorkbench(previous => ({ ...previous, draft: { ...previous.draft, seed } }));
       updateJob(job);
       setSelected(job.id);
     } catch (error) { setError(errorMessage(error)); }
@@ -228,7 +232,11 @@ export default function App() {
         ready={Boolean(config && health) && historyLoaded} active={Boolean(active)} busy={busy}
         error={error} onReset={resetWorkbench} onRender={() => void render()} onCancel={() => void cancel()} />
       <Monitor {...dimensions} job={displayed} jobs={jobs} stream={displayStream} loaded={historyLoaded}
-        onSelect={setSelected} onDelete={job => { setDeleteError(''); setDeleting(job); }} />
+        onSelect={setSelected}
+        onReuseSeed={seed => setWorkbench(previous => ({
+          ...previous, draft: { ...previous.draft, seed: String(seed), seedControl: 'fixed' },
+        }))}
+        onDelete={job => { setDeleteError(''); setDeleting(job); }} />
     </div>
     {setupOpen && config && <ModelSetupModal config={config} models={models} standaloneDir={standaloneDir}
       onClose={() => setSetupOpen(false)}

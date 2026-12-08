@@ -1,7 +1,7 @@
 import type { LoraSelection, MediaKind, ModelDefaults, UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
-import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, windowPresets } from './math';
+import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, resolveRenderSeed, seedControls, windowPresets } from './math';
 
 const storageKey = 'tela-webui:workbench:v1';
 
@@ -53,7 +53,8 @@ function loadDraft(value: unknown, fallback: Draft): Draft {
     sampler: choice(draft.sampler, ['lcm', 'euler', 'piflow']) ?? fallback.sampler,
     steps: numericInput(draft.steps, 1) ?? fallback.steps,
     cfg: numericInput(draft.cfg, 0, false) ?? fallback.cfg,
-    seed: numericInput(draft.seed, -1) ?? fallback.seed,
+    seed: String(resolveRenderSeed(string(draft.seed) ?? '', () => Number(fallback.seed))),
+    seedControl: choice(draft.seedControl, seedControls) ?? fallback.seedControl,
     audioMode: choice(draft.audioMode, ['generate', 'forced', 'none', 'custom']) ?? fallback.audioMode,
   };
 }
