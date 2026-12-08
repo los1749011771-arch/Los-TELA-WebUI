@@ -36,6 +36,11 @@ export interface ScannedModels extends Record<ModelCategory, ModelAsset[]> {
 }
 
 export type RenderMode = 'T2VA' | 'FL2VA' | 'Ref2VA' | 'H3-Image';
+export const samplers = [
+  'lcm', 'euler', 'piflow', 'res_multistep', 'er_sde', 'euler_ancestral',
+  'dpmpp_2m', 'dpmpp_2m_sde', 'dpmpp_3m_sde',
+] as const;
+export type SamplerType = (typeof samplers)[number];
 export type MediaKind = 'image' | 'video' | 'audio';
 export type QuantType = 'nvfp4' | 'nvfp4a8' | 'w4a8' | 'int8' | 'bf16';
 
@@ -71,7 +76,7 @@ export interface RenderRequest {
   audio?: string;
   crf?: number;
   pixFmt?: 'yuv420p' | 'yuv444p';
-  sampler?: 'lcm' | 'euler' | 'piflow';
+  sampler?: SamplerType;
   steps?: number;
   cfg?: number;
   quant?: 'auto' | QuantType | `dit=${QuantType}`;

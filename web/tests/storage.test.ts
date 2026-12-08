@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UploadedMedia } from '../src/api/client';
+import { samplers, type UploadedMedia } from '../src/api/client';
 import { MAX_SEED, seedControls, windowPresets } from '../src/lib/math';
 import { clearWorkbenchState, loadWorkbenchState, saveWorkbenchState, type WorkbenchState } from '../src/lib/storage';
 
@@ -60,6 +60,26 @@ describe('workbench storage', () => {
     saveWorkbenchState({ ...fallback, draft: { ...fallback.draft, seed: '0', seedControl } });
 
     expect(loadWorkbenchState(fallback).draft).toMatchObject({ seed: '0', seedControl });
+  });
+
+  it.each(samplers)('persists the %s sampler', sampler => {
+    saveWorkbenchState({ ...fallback, draft: { ...fallback.draft, sampler } });
+
+    expect(loadWorkbenchState(fallback).draft.sampler).toBe(sampler);
+  });
+
+  it.each(['lcm', 'euler', 'piflow'])('restores legacy %s sampler drafts', sampler => {
+    entries.set(key, JSON.stringify({ draft: { sampler } }));
+
+    expect(loadWorkbenchState(fallback).draft.sampler).toBe(sampler);
+  });
+
+  it('uses the lcm fallback for a missing or invalid saved sampler', () => {
+    entries.set(key, JSON.stringify({ draft: {} }));
+    expect(loadWorkbenchState(fallback).draft.sampler).toBe('lcm');
+
+    entries.set(key, JSON.stringify({ draft: { sampler: 'not_a_sampler' } }));
+    expect(loadWorkbenchState(fallback).draft.sampler).toBe('lcm');
   });
 
   it.each(['-1', '', '1.5', String(MAX_SEED + 1)])('migrates invalid saved seed %j to a concrete seed', seed => {

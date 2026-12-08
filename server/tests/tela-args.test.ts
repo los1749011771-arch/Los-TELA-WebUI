@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '../src/config.js';
 import { buildRenderArgs, validateRenderRequest } from '../src/tela-args.js';
-import type { RenderRequest } from '../src/types.js';
+import { samplers, type RenderRequest } from '../src/types.js';
 
 const base: RenderRequest = {
   mode: 'T2VA', prompt: 'A "quoted" description\nwith a second line', width: 640, height: 384, frames: 22,
@@ -19,7 +19,7 @@ function values(argv: string[], flag: string): (string | undefined)[] {
 }
 
 describe('render arguments', () => {
-  it('uses prompt files and v0.4.10 flags with the configured VRAM default', () => {
+  it('uses prompt files and v0.5.8 flags with the configured VRAM default', () => {
     const argv = args({ negativePrompt: 'avoid noise' });
     expect(values(argv, '--prompt')).toEqual([`@${files.promptFile}`]);
     expect(values(argv, '--prompt-neg')).toEqual([`@${files.negativePromptFile}`]);
@@ -27,6 +27,16 @@ describe('render arguments', () => {
     expect(values(argv, '--vram-budget')).toEqual(['16gb']);
     expect(values(argv, '--size')).toEqual(['640x384']);
     expect(argv).not.toContain(base.prompt);
+  });
+
+  it.each(samplers)('accepts and emits v0.5.8 sampler %s', sampler => {
+    expect(validateRenderRequest({ ...base, sampler }).sampler).toBe(sampler);
+    expect(values(args({ sampler }), '--sampler')).toEqual([sampler]);
+  });
+
+  it.each(['', 'unknown', 'dpmpp_2m_sde_extra', 'w4a4'])('rejects invalid sampler %j', sampler => {
+    expect(() => validateRenderRequest({ ...base, sampler })).toThrow(/Invalid sampler/);
+    expect(() => args({ sampler })).toThrow(/Invalid sampler/);
   });
 
   it.each([5, 22, 39, 56, 73, 90, 107, 124])('accepts aligned video frames %i', frames => {

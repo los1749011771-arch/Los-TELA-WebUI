@@ -1,4 +1,4 @@
-import type { LoraSelection, MediaKind, ModelDefaults, UploadedMedia } from '../api/client';
+import { samplers, type LoraSelection, type MediaKind, type ModelDefaults, type UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
 import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, resolveRenderSeed, seedControls, windowPresets } from './math';
@@ -50,7 +50,7 @@ function loadDraft(value: unknown, fallback: Draft): Draft {
     aspect: choice(draft.aspect, aspects) ?? fallback.aspect,
     mp: choice(draft.mp, megapixelsForMode(mode)) ?? clampMegapixelsForMode(fallback.mp, mode),
     frames: integer(draft.frames, 5) && alignFrames(draft.frames) === draft.frames ? draft.frames : fallback.frames,
-    sampler: choice(draft.sampler, ['lcm', 'euler', 'piflow']) ?? fallback.sampler,
+    sampler: choice(draft.sampler, samplers) ?? fallback.sampler,
     steps: numericInput(draft.steps, 1) ?? fallback.steps,
     cfg: numericInput(draft.cfg, 0, false) ?? fallback.cfg,
     seed: String(resolveRenderSeed(string(draft.seed) ?? '', () => Number(fallback.seed))),

@@ -104,7 +104,7 @@ Separated by crisp `1px solid var(--border-subtle)` vertical hairlines (no float
    - **Video/Image Grid Parameters**:
      - Aspect Ratio (`16:9`, `9:16`, `1:1`, `21:9`) + Megapixels (`0.5 MP`, `0.75 MP`, `1.0 MP`, `1.5 MP`) → live `WxH` readout snapped to `32px` multiples.
      - Duration / Frames (disabled/locked to `1 frame` in `H3-Image`; in video modes, slider/stepper snapping to `17k + 5` with live seconds readout at 24fps/25fps).
-     - Sampler (`lcm | euler | piflow`), Steps, CFG, Seed (`-1` random + dice button), Audio Mode (`generate | forced | none | custom`).
+     - Sampler (all nine `tela v0.5.8` options; `lcm` default), Steps, CFG, Seed (`-1` random + dice button), Audio Mode (`generate | forced | none | custom`).
    - **Sticky Action Bar**: Primary `#2EE6A6` **`Render`** button (or **`Cancel`** in `--accent-danger` while running) + expandable one-line CLI command preview.
 
 3. **Right Monitor (`minmax(420px, 1.15fr)`, flex column)**: *Stage, Logs & Filmstrip*

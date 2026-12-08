@@ -5,10 +5,11 @@ import type {
 import { localizeError } from '../lib/locale';
 
 export { localizeError as errorMessage };
+export { samplers } from '../../../server/src/types';
 
 export type {
   Config, DoctorResponse, JobRecord, LoraSelection, MediaKind, ModelAsset, ModelDefaults,
-  RenderMode, RenderRequest, ScannedModels, SseEvent, VramBudget,
+  RenderMode, RenderRequest, SamplerType, ScannedModels, SseEvent, VramBudget,
 } from '../../../server/src/types';
 
 export interface Health {

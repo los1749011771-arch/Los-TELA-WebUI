@@ -1,11 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { ChevronDown, Clapperboard, Copy, Dices, Minus, Play, Plus, Square, Terminal } from 'lucide-react';
-import { errorMessage, type Config, type RenderMode, type RenderRequest, type UploadedMedia } from '../api/client';
+import { errorMessage, samplers, type Config, type RenderMode, type RenderRequest, type SamplerType, type UploadedMedia } from '../api/client';
 import { alignFrames, aspects, buildCliPreview, framesToSeconds, MAX_SEED, megapixelsForMode, randomSeed, secondsToAlignedFrames, seedControls, type Aspect, type Megapixels, type SeedControl } from '../lib/math';
 import { clearFieldError, localizeInvalidField, Segments, Select } from './controls';
 import { UploadSlot } from './UploadSlot';
 
 const modes = ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image'] as const;
+const samplerLabels: Record<SamplerType, string> = {
+  lcm: 'LCM', euler: 'Euler', piflow: 'PiFlow', res_multistep: 'Res 多步',
+  er_sde: 'ER SDE', euler_ancestral: 'Euler 祖先', dpmpp_2m: 'DPM++ 2M',
+  dpmpp_2m_sde: 'DPM++ 2M SDE', dpmpp_3m_sde: 'DPM++ 3M SDE',
+};
+const samplerOptions = samplers.map(value => ({ value, label: samplerLabels[value] }));
 const seedControlLabels: Record<SeedControl, string> = {
   randomize: '随机', fixed: '固定', increment: '增加', decrement: '减少',
 };
@@ -144,7 +150,7 @@ export function Composition({ draft, update, request, config, media, setMedia, o
         <section className="panel-section stack" aria-labelledby="sample-title">
           <h3 id="sample-title">采样参数</h3>
           <div className="fields three">
-            <Select label="采样器" value={draft.sampler} options={['lcm', 'euler', 'piflow']} onChange={sampler => update({ sampler })} />
+            <Select label="采样器" value={draft.sampler} options={samplerOptions} onChange={sampler => update({ sampler })} />
             <label className="field"><span className="label">步数</span><input name="steps" type="number" required min={1} value={draft.steps} onChange={event => update({ steps: event.target.value })} /></label>
             <label className="field"><span className="label">CFG</span><input name="cfg" type="number" required min={0} step="any" value={draft.cfg} onChange={event => update({ cfg: event.target.value })} /></label>
           </div>

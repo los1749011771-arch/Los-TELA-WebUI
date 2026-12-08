@@ -1,6 +1,6 @@
 import { extname, isAbsolute } from 'node:path';
 import { InputError, isObject, vramBudgets } from './config.js';
-import type { Config, LoraSelection, MediaKind, RenderReference, RenderRequest } from './types.js';
+import { samplers, type Config, type LoraSelection, type MediaKind, type RenderReference, type RenderRequest } from './types.js';
 
 const mediaExtensions: Record<string, MediaKind> = {
   '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image', '.bmp': 'image',
@@ -114,7 +114,7 @@ export function validateRenderRequest(value: unknown): RenderRequest {
   if (value.windowFrames !== undefined) request.windowFrames = number(value.windowFrames, 'windowFrames', 0);
   if (value.windowOverlap !== undefined) request.windowOverlap = number(value.windowOverlap, 'windowOverlap', 0);
   if (value.pixFmt !== undefined) request.pixFmt = choice(value.pixFmt, 'pixFmt', ['yuv420p', 'yuv444p']);
-  if (value.sampler !== undefined) request.sampler = choice(value.sampler, 'sampler', ['lcm', 'euler', 'piflow']);
+  if (value.sampler !== undefined) request.sampler = choice(value.sampler, 'sampler', samplers);
   if (value.spark !== undefined) request.spark = choice(value.spark, 'spark', ['on', 'off']);
   if (value.stepCache !== undefined) request.stepCache = choice(value.stepCache, 'stepCache', ['off', 'reuse', 'tea', 'taylor']);
   if (value.vramBudget !== undefined) request.vramBudget = choice(value.vramBudget, 'vramBudget', vramBudgets);

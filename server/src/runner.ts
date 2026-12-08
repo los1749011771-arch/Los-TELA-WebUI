@@ -246,7 +246,7 @@ export async function runDoctor(config: Config): Promise<DoctorResponse> {
     return {
       ...summary, ok: ffmpeg,
       diagnostics: {
-        abi_version: 2,
+        abi_version: 5,
         gpu: { ok: true, name: 'NVIDIA GeForce RTX 5060 Ti', cc: 120, architecture: 'sm_120', vram_total_mb: 16384, support: 'supported' },
         media: { ffmpeg, ffprobe },
       },

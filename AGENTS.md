@@ -7,7 +7,7 @@
 
 ## 1. Project Positioning
 
-**Tela WebUI** is a standalone, local **MiniMax-H3** visual workbench wrapping [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) (`v0.4.10`, zero-Python, bare-metal C++20/CUDA inference engine).
+**Tela WebUI** is a standalone, local **MiniMax-H3** visual workbench wrapping [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) (`v0.5.8`, zero-Python, bare-metal C++20/CUDA inference engine).
 
 - **Decoupled from ComfyUI workflows**: Do NOT import, parse, or emulate ComfyUI node graphs. Focus exclusively on high-speed MiniMax-H3 video/image generation (`T2VA`, `FL2VA`, `Ref2VA`, `H3-Image`), model/LoRA selection, parameter ergonomics, live log streaming, output preview, and instant VRAM release.
 - **UI & Design Authority**: Before writing or modifying any frontend code, Codex MUST read `DESIGN.md` and the skills in `.agents/skills/impeccable/SKILL.md` and `.agents/skills/web-design-guidelines/SKILL.md`.
@@ -87,7 +87,7 @@ Default `modelsDir`: `E:\ComfyUI-aki-v3\ComfyUI\models`
 
 ---
 
-## 5. `tela` CLI & Server Interface Contract (`v0.4.10`)
+## 5. `tela` CLI & Server Interface Contract (`v0.5.8`)
 
 ### 5.1 Environment & Health
 - `tela --version`
@@ -118,7 +118,7 @@ Default `modelsDir`: `E:\ComfyUI-aki-v3\ComfyUI\models`
   - `--crf <0..51>` (default `18`)
   - `--pix-fmt <yuv420p|yuv444p>`
 - **Sampling & Acceleration**:
-  - `--sampler <lcm|euler|piflow>`
+  - `--sampler <lcm|euler|piflow|res_multistep|er_sde|euler_ancestral|dpmpp_2m|dpmpp_2m_sde|dpmpp_3m_sde>`
   - `--steps <N>`
   - `--cfg <float>`
   - `--quant <part>=<type>` (validated against `sm_120` guardrails)
