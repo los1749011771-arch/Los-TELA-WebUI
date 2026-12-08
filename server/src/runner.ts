@@ -10,7 +10,7 @@ import { createPreviewStream, rgbPreview } from './preview-stream.js';
 import { modelCategories, scanModels } from './scanner.js';
 import { buildRenderArgs } from './tela-args.js';
 import { writableStoragePath } from './storage.js';
-import type { Config, DoctorResponse, JobRecord, SseEvent } from './types.js';
+import type { Config, DoctorResponse, JobRecord, RenderRequest, SseEvent } from './types.js';
 
 type RunnerEvent = Extract<SseEvent, { type: 'log' | 'progress' | 'preview' }>;
 type Progress = Extract<RunnerEvent, { type: 'progress' }>['data'];
@@ -112,6 +112,18 @@ export function parseProgress(line: string): Progress | undefined {
   }
 }
 
+export function buildShotsJson(request: RenderRequest) {
+  return (request.shots ?? []).map(shot => ({
+    prompt: shot.prompt,
+    ...(shot.promptNeg ? { prompt_neg: shot.promptNeg } : {}),
+    ...(shot.frames !== undefined ? { frames: shot.frames } : {}),
+    ...(shot.seed !== undefined ? { seed: shot.seed } : {}),
+    ...(shot.cfg !== undefined ? { cfg: shot.cfg } : {}),
+    ...(shot.chain !== undefined ? { chain: shot.chain } : {}),
+    ...(request.refs?.length ? { ref: request.refs.map(ref => (ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath)) } : {}),
+  }));
+}
+
 function mockPreview(width: number, height: number, fraction: number) {
   const scale = 160 / Math.max(width, height);
   const previewWidth = Math.max(1, Math.round(width * scale));
@@ -186,14 +198,7 @@ export async function runRender(
       await writeFile(promptFile, job.request.prompt.trim() ? job.request.prompt : job.request.shots?.[0]?.prompt ?? '', 'utf8');
       if (job.request.negativePrompt) await writeFile(negativePromptFile, job.request.negativePrompt, 'utf8');
       const shotsFile = job.request.shots?.length ? join(temporary, 'shots.json') : undefined;
-      if (shotsFile) await writeFile(shotsFile, JSON.stringify(job.request.shots!.map(shot => ({
-        prompt: shot.prompt,
-        ...(shot.promptNeg ? { prompt_neg: shot.promptNeg } : {}),
-        ...(shot.frames !== undefined ? { frames: shot.frames } : {}),
-        ...(shot.seed !== undefined ? { seed: shot.seed } : {}),
-        ...(shot.cfg !== undefined ? { cfg: shot.cfg } : {}),
-        ...(shot.chain !== undefined ? { chain: shot.chain } : {}),
-      }))), 'utf8');
+      if (shotsFile) await writeFile(shotsFile, JSON.stringify(buildShotsJson(job.request)), 'utf8');
       const models = await scanModels(config.modelsDir);
       const isImage = job.request.mode === 'H3-Image';
       const defaults = isImage ? models.defaults.image : models.defaults.video;

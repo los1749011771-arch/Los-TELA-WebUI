@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { parseProgress } from '../src/runner.js';
+import { buildShotsJson, parseProgress } from '../src/runner.js';
+import type { RenderRequest } from '../src/types.js';
+
+const baseRequest: RenderRequest = {
+  mode: 'Ref2VA', prompt: '', width: 640, height: 384, frames: 22,
+};
+
+describe('buildShotsJson', () => {
+  it('propagates plain and sized references into every shot', () => {
+    const refs = [{ absPath: 'C:\\media\\first.png' }, { absPath: 'C:\\media\\second.png', size: '640x384' }];
+    expect(buildShotsJson({ ...baseRequest, refs, shots: [{ prompt: 'one' }, { prompt: 'two' }] })).toEqual([
+      { prompt: 'one', ref: ['C:\\media\\first.png', 'C:\\media\\second.png:640x384'] },
+      { prompt: 'two', ref: ['C:\\media\\first.png', 'C:\\media\\second.png:640x384'] },
+    ]);
+  });
+
+  it.each([undefined, []])('omits ref when refs is %s', refs => {
+    expect(buildShotsJson({ ...baseRequest, refs, shots: [{ prompt: 'one' }] })).toEqual([{ prompt: 'one' }]);
+  });
+
+  it('preserves optional shot fields, including zero and false', () => {
+    expect(buildShotsJson({
+      ...baseRequest,
+      shots: [{ prompt: 'one', promptNeg: 'avoid blur', frames: 22, seed: 0, cfg: 0, chain: false }],
+    })).toEqual([{
+      prompt: 'one', prompt_neg: 'avoid blur', frames: 22, seed: 0, cfg: 0, chain: false,
+    }]);
+  });
+});
 
 describe('parseProgress', () => {
   it.each([
