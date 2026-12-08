@@ -226,6 +226,14 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .storyboard-summary { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-inset); }
 .storyboard-summary span:first-child { color: var(--text-primary); }
 .refmod-list { display: grid; gap: 6px; }
+.refmod-row[draggable="true"] { cursor: grab; }
+.refmod-row.dragging { opacity: .45; cursor: grabbing; }
+.refmod-row.drag-over { border-color: var(--accent-primary); background: var(--accent-primary-dim); }
+.refmod-identity { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.refmod-handle { width: 14px; height: 14px; flex: none; color: var(--text-secondary); cursor: grab; }
+.refmod-picture-badge { flex: none; padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--accent-primary); font: 10px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.refmod-order-actions { display: flex; flex: none; }
+.refmod-order-actions .icon-button:disabled { opacity: .35; cursor: not-allowed; }
 .refmod-row .fields { margin-top: 8px; }
 .refmod-row .lora-check { min-width: 0; }
 .refmod-row .lora-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

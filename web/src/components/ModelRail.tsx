@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ChevronDown, Layers3, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Layers3, Search, Trash2 } from 'lucide-react';
 import type { LoraSelection, ModelDefaults, RefModAsset, RefModSelection, RenderRequest, ScannedModels } from '../api/client';
 import { localizeScanWarning } from '../lib/locale';
 import { resolveWindowPreset, windowPresets, type WindowPreset } from '../lib/math';
@@ -72,10 +72,25 @@ export function ModelRail({ models, image, frames, selection, setModel, loras, s
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [draggedRefmod, setDraggedRefmod] = useState<string | null>(null);
+  const [dragOverRefmod, setDragOverRefmod] = useState<string | null>(null);
   const contentsId = useId();
   const group = image ? 'image' : 'video';
   const groupLoras = models?.loras.filter(asset => asset.group === group || asset.group === 'shared') ?? [];
   const visibleLoras = groupLoras.filter(asset => asset.displayName.toLowerCase().includes(query.trim().toLowerCase()));
+  const mountedRefmods = refmodPicks.flatMap(pick => {
+    const asset = refmods.find(item => item.absPath === pick.absPath);
+    return asset ? [asset] : [];
+  });
+  const orderedRefmods = [...mountedRefmods, ...refmods.filter(asset => !refmodPicks.some(pick => pick.absPath === asset.absPath))];
+
+  function moveRefmod(from: number, to: number) {
+    if (from < 0 || to < 0 || from >= refmodPicks.length || to >= refmodPicks.length || from === to) return;
+    const next = [...refmodPicks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setRefmodPicks(next);
+  }
   const windowPreset = acceleration.windowPreset ?? 'auto';
   const { windowFrames, windowOverlap, estimatedWindows, hint } = resolveWindowPreset(
     windowPreset, frames, acceleration.windowFrames, acceleration.windowOverlap,
@@ -146,10 +161,33 @@ export function ModelRail({ models, image, frames, selection, setModel, loras, s
         <div className="section-head"><h3 id="refmod-title">角色 / 概念模块 (RefMod)</h3><span className="muted mono">已挂载 {refmodPicks.length} 项</span></div>
         <button type="button" className="small" onClick={onCreateRefMod}>+ 制作 RefMod</button>
         <div className="refmod-list">
-          {refmods.map(asset => {
+          {orderedRefmods.map(asset => {
             const pick = refmodPicks.find(item => item.absPath === asset.absPath);
-            return <div className="refmod-row" key={asset.absPath}>
-              <div className="section-head"><label className="lora-check"><input type="checkbox" checked={Boolean(pick)} onChange={event => setRefmodPicks(event.target.checked ? [...refmodPicks, { absPath: asset.absPath, strength: 1, copies: 1 }] : refmodPicks.filter(item => item.absPath !== asset.absPath))} /><span title={asset.name}>{asset.name}</span></label>
+            const pickIndex = refmodPicks.findIndex(item => item.absPath === asset.absPath);
+            return <div className={`refmod-row${draggedRefmod === asset.absPath ? ' dragging' : ''}${dragOverRefmod === asset.absPath ? ' drag-over' : ''}`} key={asset.absPath}
+              draggable={Boolean(pick)}
+              onDragStart={event => {
+                if (!pick) return;
+                setDraggedRefmod(asset.absPath);
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', asset.absPath);
+              }}
+              onDragOver={event => {
+                if (!pick || !draggedRefmod || draggedRefmod === asset.absPath) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                setDragOverRefmod(asset.absPath);
+              }}
+              onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOverRefmod(null); }}
+              onDrop={event => {
+                event.preventDefault();
+                if (pick && draggedRefmod) moveRefmod(refmodPicks.findIndex(item => item.absPath === draggedRefmod), pickIndex);
+                setDraggedRefmod(null);
+                setDragOverRefmod(null);
+              }}
+              onDragEnd={() => { setDraggedRefmod(null); setDragOverRefmod(null); }}>
+              <div className="section-head"><div className="refmod-identity">{pick && <GripVertical className="refmod-handle" aria-hidden="true" />}<label className="lora-check"><input type="checkbox" checked={Boolean(pick)} onChange={event => setRefmodPicks(event.target.checked ? [...refmodPicks, { absPath: asset.absPath, strength: 1, copies: 1 }] : refmodPicks.filter(item => item.absPath !== asset.absPath))} /><span title={asset.name}>{asset.name}</span></label>{pick && <span className="refmod-picture-badge" translate="no">{`<Picture ${pickIndex + 1}>`}</span>}</div>
+                {pick && <div className="refmod-order-actions"><button type="button" className="icon-button" aria-label={`上移 RefMod ${asset.name}`} disabled={pickIndex === 0} onClick={() => moveRefmod(pickIndex, pickIndex - 1)}><ArrowUp aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`下移 RefMod ${asset.name}`} disabled={pickIndex === refmodPicks.length - 1} onClick={() => moveRefmod(pickIndex, pickIndex + 1)}><ArrowDown aria-hidden="true" /></button></div>}
                 <button type="button" className="icon-button" aria-label={`删除 RefMod ${asset.name}`} onClick={() => onDeleteRefMod(asset.name)}><Trash2 aria-hidden="true" /></button></div>
               {pick && <div className="fields two">
                 <label className="field"><span className="label">强度</span><input name={`refmodStrength-${asset.name}`} type="number" min={0} max={1} step={0.01} value={pick.strength ?? 1} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= 1) setRefmodPicks(refmodPicks.map(item => item.absPath === asset.absPath ? { ...item, strength: value } : item)); }} /></label>

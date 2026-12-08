@@ -25,6 +25,7 @@ export function validateCreateRefMod(value: unknown): CreateRefModPayload {
   for (const key of ['concept', 'description'] as const) {
     if (value[key] !== undefined) {
       if (typeof value[key] !== 'string' || value[key].includes('\0')) throw new InputError(`Invalid ${key}`);
+      if (key === 'description' && !/^[\x20-\x7E]*$/.test(value[key])) throw new InputError('RefMod description must use ASCII characters only');
       result[key] = value[key];
     }
   }
@@ -84,7 +85,11 @@ function runRefmod(executable: string, args: string[]): Promise<void> {
     child.stdout.resume();
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-1000); });
     child.once('error', error => finish(error));
-    child.once('close', code => finish(code === 0 ? undefined : new Error(`Tela refmod exited with ${code}: ${stderr.trim()}`.slice(0, 300))));
+    child.once('close', code => {
+      const detail = stderr.trim().split(/\r?\n/).reverse().find(line => /^tela:/i.test(line.trim()))?.trim()
+        ?? stderr.trim().slice(-300);
+      finish(code === 0 ? undefined : new Error(`Tela refmod exited with ${code}: ${detail}`));
+    });
   });
 }
 

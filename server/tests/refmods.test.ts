@@ -28,6 +28,14 @@ it('validates build input and refuses traversal names', () => {
   expect(() => validateCreateRefMod({ name, refs: [{ absPath: resolve('bad.txt') }] })).toThrow(/media/);
 });
 
+it('rejects non-ASCII RefMod descriptions with a clear HTTP 400', async () => {
+  const response = await app.inject({ method: 'POST', url: '/api/refmods', payload: {
+    name, refs: [{ absPath: resolve('portrait.png') }], description: '角色 portrait',
+  } });
+  expect(response.statusCode).toBe(400);
+  expect(response.json<{ message: string }>().message).toBe('RefMod description must use ASCII characters only');
+});
+
 it('creates, lists, and deletes a mock RefMod in Tela storage', async () => {
   const created = await app.inject({ method: 'POST', url: '/api/refmods', payload: { name, refs: [{ absPath: resolve('portrait.png') }], concept: 'character', retention: 'fully_preserved' } });
   expect(created.statusCode).toBe(201);

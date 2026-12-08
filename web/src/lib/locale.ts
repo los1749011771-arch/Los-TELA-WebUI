@@ -38,11 +38,17 @@ const messages: Record<string, string> = {
   'A render is active': '请等待当前任务结束后再释放显存。',
   'Render cancelled': '生成已取消。',
   'Server shutting down': '本地服务正在关闭。',
+  'Invalid RefMod name': 'RefMod 名称仅支持英文字母、数字、下划线 _ 或短横线 -（最多 64 字符）。',
+  'RefMod name already exists': '该 RefMod 名称已存在，请更换名称。',
+  'RefMod description must use ASCII characters only': '描述仅支持英文 ASCII 字符，请改用英文或留空。',
+  'RefMod requires at least one reference': '请至少添加一项参考素材。',
 };
 
 export function localizeError(error: unknown, fallback = '操作失败，请重试。'): string {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   if (Object.hasOwn(messages, message)) return messages[message];
+  const refmodFailure = /^Tela refmod exited with [^:]+:\s*([\s\S]*)$/i.exec(message);
+  if (refmodFailure) return `制作 RefMod 失败：${refmodFailure[1].trim() || '请查看服务日志。'}`;
   if (/^Folder picker failed/.test(message)) return '无法启动文件夹选择器，请手动输入路径。';
   if (/\b(?:EACCES|EPERM)\b/.test(message)) return '访问被拒绝，请检查目录权限。';
   if (/\bENOSPC\b/.test(message)) return '磁盘空间不足，请释放空间后重试。';
