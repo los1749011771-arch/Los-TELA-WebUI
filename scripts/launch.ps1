@@ -18,6 +18,62 @@ function Invoke-Npm([string]$project, [string[]]$npmArguments) {
     }
 }
 
+function Save-TelaAsset([string]$assetUrl, [string]$destination) {
+    $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($curl) {
+        & $curl.Source -C - -fL --retry 5 -o $destination $assetUrl
+        if ($LASTEXITCODE -ne 0) {
+            throw "下载失败（curl 退出码 $LASTEXITCODE）：$assetUrl"
+        }
+    } else {
+        Invoke-WebRequest -Uri $assetUrl -OutFile $destination -UseBasicParsing
+    }
+}
+
+function Install-TelaEngine {
+    $releaseBase = 'https://github.com/sfumato-ai/tela/releases/download/v0.5.8/'
+    $archiveName = 'tela-windows-x86_64.zip'
+    $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('los-tela-' + [guid]::NewGuid().ToString('N'))
+    $archive = Join-Path $tempDir $archiveName
+    $sums = Join-Path $tempDir 'SHA256SUMS.txt'
+    $extracted = Join-Path $tempDir 'extracted'
+    try {
+        New-Item -Path $tempDir -ItemType Directory -Force | Out-Null
+        Write-Host '正在下载 tela v0.5.8 及 SHA256 校验文件……'
+        Save-TelaAsset ($releaseBase + $archiveName) $archive
+        Save-TelaAsset ($releaseBase + 'SHA256SUMS.txt') $sums
+
+        $expectedHash = $null
+        foreach ($line in Get-Content -LiteralPath $sums) {
+            if ($line -match '^([A-Fa-f0-9]{64})\s+\*?tela-windows-x86_64\.zip\s*$') {
+                $expectedHash = $Matches[1]
+                break
+            }
+        }
+        if (!$expectedHash) { throw 'SHA256SUMS.txt 中未找到 tela-windows-x86_64.zip 的校验值。' }
+        $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+        if ($actualHash -ine $expectedHash) { throw '下载文件的 SHA256 校验失败。' }
+
+        Expand-Archive -LiteralPath $archive -DestinationPath $extracted -Force
+        $engine = Get-ChildItem -LiteralPath $extracted -Filter 'tela.exe' -File -Recurse |
+            Select-Object -First 1
+        if (!$engine) { throw '压缩包中未找到 tela.exe。' }
+
+        $installDir = Join-Path $repoDir 'bin\tela'
+        New-Item -Path $installDir -ItemType Directory -Force | Out-Null
+        Get-ChildItem -LiteralPath $engine.DirectoryName -Force |
+            Where-Object { $_.Name -ne 'tela.exe' } |
+            Copy-Item -Destination $installDir -Recurse -Force
+        Copy-Item -LiteralPath $engine.FullName -Destination $installDir -Force
+        if (!(Test-Path -LiteralPath (Join-Path $installDir 'tela.exe') -PathType Leaf)) {
+            throw '安装后未找到 bin\tela\tela.exe。'
+        }
+        Write-Host 'tela v0.5.8 已完成下载、SHA256 校验和安装。' -ForegroundColor Green
+    } finally {
+        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 try {
     Set-Location -LiteralPath $repoDir
     if (Test-TelaHealth) {
@@ -40,6 +96,27 @@ try {
     }
     if ($nodeMajor -lt 26) {
         throw "当前 Node.js 版本为 $nodeVersion。此项目需要 Node.js 26 或更新版本，请升级后重新启动。"
+    }
+
+    if (!(Test-Path -LiteralPath 'bin\tela\tela.exe' -PathType Leaf)) {
+        do {
+            $downloadChoice = Read-Host '未检测到推理引擎 bin\tela\tela.exe（不安装将仅以演示模式运行）。是否现在自动从 GitHub 下载 tela v0.5.8 并校验安装？[Y/n]'
+        } while ($downloadChoice -notmatch '^(?:[YyNn])?$')
+        if ($downloadChoice -eq '' -or $downloadChoice -match '^[Yy]$') {
+            try {
+                Install-TelaEngine
+            } catch {
+                Write-Host "引擎下载或安装失败：$($_.Exception.Message)" -ForegroundColor Yellow
+                Write-Host '可手动下载：https://github.com/sfumato-ai/tela/releases/tag/v0.5.8' -ForegroundColor Yellow
+                do {
+                    $mockChoice = Read-Host '是否继续以演示模式启动？[Y/n]'
+                } while ($mockChoice -notmatch '^(?:[YyNn])?$')
+                if ($mockChoice -match '^[Nn]$') { throw '已取消启动。' }
+                Write-Host '将以演示模式启动。' -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host '已跳过引擎下载，将以演示模式启动。'
+        }
     }
 
     $serverEntry = 'server/dist/src/index.js'
