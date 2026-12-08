@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildShotsJson, parseProgress } from '../src/runner.js';
+import { buildShotsJson, createProgressTracker, parseProgress } from '../src/runner.js';
 import type { RenderRequest } from '../src/types.js';
 
 const baseRequest: RenderRequest = {
@@ -89,4 +89,47 @@ describe('parseProgress', () => {
   it.each(['window_step window=0/4 step=8/8', 'window_step window=2/1 step=8/8', 'step=3/0', 'GPU 99%'])(
     'ignores invalid or unrelated progress in %s', line => expect(parseProgress(line)).toBeUndefined(),
   );
+});
+
+describe('createProgressTracker', () => {
+  it.each([undefined, 1])('preserves single-shot monotonic and windowed progress with %s shots', totalShots => {
+    const track = createProgressTracker(totalShots);
+    expect(track('encode')).toEqual({ progress: 7, stage: 'Encoding prompt' });
+    expect(track('step 1/8')).toEqual({ progress: 20, step: 1, total: 8, stage: 'Step 1/8' });
+    expect(track('decode')).toEqual({ progress: 93, stage: 'Decoding output' });
+    expect(track('encode')).toBeUndefined();
+
+    const windowed = createProgressTracker(totalShots);
+    expect(windowed('window_step window=1/2 step=3/8')).toEqual({
+      progress: 25, step: 3, total: 8, window: 1, totalWindows: 2,
+      stage: 'Window 1/2 · Step 3/8',
+    });
+    expect(windowed('step 8/8')).toBeUndefined();
+    expect(windowed('window_step window=2/2 step=8/8')).toEqual({
+      progress: 90, step: 8, total: 8, window: 2, totalWindows: 2,
+      stage: 'Window 2/2 · Step 8/8',
+    });
+  });
+
+  it('resets progress and windowed state between two shots, then reports concatenation', () => {
+    const track = createProgressTracker(2);
+    expect(track('encode')).toEqual({ progress: 7, stage: 'Encoding prompt', shot: 1, totalShots: 2 });
+    expect(track('step 1/8')).toEqual({ progress: 20, step: 1, total: 8, stage: 'Step 1/8', shot: 1, totalShots: 2 });
+    expect(track('decode')).toEqual({ progress: 93, stage: 'Decoding output', shot: 1, totalShots: 2 });
+    expect(track('shot i=1/2 frames=362')).toEqual({ progress: 0, shot: 2, totalShots: 2, stage: 'Starting shot' });
+    expect(track('encode')).toEqual({ progress: 7, stage: 'Encoding prompt', shot: 2, totalShots: 2 });
+    expect(track('step 1/8')).toEqual({ progress: 20, step: 1, total: 8, stage: 'Step 1/8', shot: 2, totalShots: 2 });
+    expect(track('decode')).toEqual({ progress: 93, stage: 'Decoding output', shot: 2, totalShots: 2 });
+    expect(track('shot i=2/2 frames=243')).toEqual({ progress: 97, shot: 2, totalShots: 2, stage: 'Concatenating shots' });
+  });
+
+  it('accepts single-window steps after a windowed previous shot', () => {
+    const track = createProgressTracker(2);
+    expect(track('window_step window=1/2 step=3/8')?.shot).toBe(1);
+    expect(track('step 8/8')).toBeUndefined();
+    expect(track('shot i=1/2 frames=362')?.progress).toBe(0);
+    expect(track('step 1/8')).toEqual({
+      progress: 20, step: 1, total: 8, stage: 'Step 1/8', shot: 2, totalShots: 2,
+    });
+  });
 });

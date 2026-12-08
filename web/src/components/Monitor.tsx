@@ -3,6 +3,7 @@ import { Download, Film, Image as ImageIcon, Monitor as MonitorIcon, Terminal, T
 import { errorMessage, type JobRecord } from '../api/client';
 import type { useJobStream } from '../api/useJobStream';
 import { formatRenderDuration, framesToSeconds } from '../lib/math';
+import { localizeStage } from '../lib/locale';
 
 type Stream = ReturnType<typeof useJobStream>;
 export const isActive = (job: JobRecord) => job.status === 'queued' || job.status === 'running';
@@ -14,14 +15,6 @@ const errorLog = /\b(?:error|failed|fatal|illegal byte sequence|no tensor|not fo
 const statusLabels = {
   queued: '排队中', running: '生成中', completed: '已完成', failed: '已失败', cancelled: '已取消',
 } satisfies Record<JobRecord['status'], string>;
-
-const stages: Record<string, string> = {
-  init: '加载模型', 'Loading model': '加载模型',
-  'text-encoder': '编码提示词', 'Encoding prompt': '编码提示词',
-  'Preparing diffusion': '准备扩散采样',
-  'vae-decode': '解码输出', 'Decoding output': '解码输出',
-  mux: '写入成片', 'Writing output': '写入成片',
-};
 
 export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, onDelete, onReuseSeed }: {
   job?: JobRecord; jobs: JobRecord[]; stream: Stream; width: number; height: number; loaded: boolean;
@@ -59,12 +52,11 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
   const lastLog = stream.logs.at(-1)?.line;
   const progressDetail = stream.progress;
   const stage = progressDetail?.stage ?? lastLog?.match(/^\[([^\]]+)\]/)?.[1] ?? '';
-  const step = progressDetail?.step;
-  const totalWindows = progressDetail?.totalWindows ?? 1;
-  const stepLabel = step === undefined ? undefined : `采样 ${step}/${progressDetail?.total}`;
-  const stageLabel = stepLabel && totalWindows > 1
-    ? `分窗 ${progressDetail?.window}/${totalWindows} · ${stepLabel}`
-    : stepLabel ?? stages[stage] ?? (job?.status === 'queued' ? '等待引擎' : '正在生成');
+  const stageLabel = localizeStage(
+    stage || (job?.status === 'queued' ? '等待引擎' : '正在生成'),
+    progressDetail?.shot,
+    progressDetail?.totalShots,
+  );
   const elapsed = startedAt ? Math.max(0, Math.floor((clock - Date.parse(startedAt)) / 1000)) : 0;
   const renderDuration = formatRenderDuration(startedAt, job?.finishedAt);
   const dimension = job?.request ?? { width, height };

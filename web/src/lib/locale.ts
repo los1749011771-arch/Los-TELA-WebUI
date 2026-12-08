@@ -1,3 +1,22 @@
+const stages: Record<string, string> = {
+  init: '加载模型', 'Loading model': '加载模型',
+  'text-encoder': '编码提示词', 'Encoding prompt': '编码提示词',
+  'Preparing diffusion': '准备扩散采样',
+  'vae-decode': '解码输出', 'Decoding output': '解码输出',
+  mux: '写入成片', 'Writing output': '写入成片',
+  'Starting shot': '准备开始', 'Concatenating shots': '拼接最终视频',
+};
+
+export function localizeStage(stage: string, shot?: number, totalShots?: number): string {
+  if (stage === 'Concatenating shots') return stages[stage];
+  const windowStep = /^Window (\d+)\/(\d+) · Step (\d+)\/(\d+)$/.exec(stage);
+  const singleStep = /^Step (\d+)\/(\d+)$/.exec(stage);
+  const localized = windowStep
+    ? `第 ${windowStep[1]}/${windowStep[2]} 窗 · 步骤 ${windowStep[3]}/${windowStep[4]}`
+    : singleStep ? `步骤 ${singleStep[1]}/${singleStep[2]}` : stages[stage] ?? stage;
+  return shot && totalShots && totalShots > 1 ? `镜头 ${shot}/${totalShots} · ${localized}` : localized;
+}
+
 const messages: Record<string, string> = {
   'Folder picker requires Windows': '浏览文件夹需要 Windows，可手动输入路径。',
   'Opening folders requires Windows': '打开文件夹需要 Windows。',

@@ -112,6 +112,38 @@ export function parseProgress(line: string): Progress | undefined {
   }
 }
 
+export function createProgressTracker(totalShots?: number): (line: string) => Progress | undefined {
+  const multiShot = totalShots !== undefined && totalShots > 1;
+  let currentShot = 1;
+  let lastProgress = 0;
+  let windowedDiffusion = false;
+
+  return line => {
+    if (multiShot) {
+      const shotDone = /\bshot\b.*\bi=(\d+)\/(\d+)\b/i.exec(line);
+      if (shotDone) {
+        const completedShot = Number(shotDone[1]);
+        if (completedShot < totalShots) {
+          currentShot = completedShot + 1;
+          lastProgress = 0;
+          windowedDiffusion = false;
+          return { progress: 0, shot: currentShot, totalShots, stage: 'Starting shot' };
+        }
+        lastProgress = 97;
+        return { progress: 97, shot: totalShots, totalShots, stage: 'Concatenating shots' };
+      }
+    }
+
+    const progress = parseProgress(line);
+    if (!progress) return;
+    if ((progress.totalWindows ?? 0) > 1) windowedDiffusion = true;
+    if (windowedDiffusion && progress.step !== undefined && progress.window === undefined) return;
+    if (progress.progress < lastProgress) return;
+    lastProgress = progress.progress;
+    return multiShot ? { ...progress, shot: currentShot, totalShots } : progress;
+  };
+}
+
 export function buildShotsJson(request: RenderRequest) {
   return (request.shots ?? []).map((shot, index) => {
     const refs = index > 0 && shot.chain === true
@@ -222,8 +254,7 @@ export async function runRender(
       const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile, shotsFile });
       let lastStderr = '';
       let lastErrorStderr = '';
-      let lastProgress = job.progress;
-      let windowedDiffusion = false;
+      const trackProgress = createProgressTracker(job.request.shots?.length);
       const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
         log(line, stream);
         if (stream === 'stderr') {
@@ -231,12 +262,8 @@ export async function runRender(
           if (detail) lastStderr = detail;
           if (/tela:|error/i.test(detail)) lastErrorStderr = detail;
         }
-        const progress = parseProgress(line);
+        const progress = trackProgress(line);
         if (!progress) return;
-        if ((progress.totalWindows ?? 0) > 1) windowedDiffusion = true;
-        if (windowedDiffusion && progress.step !== undefined && progress.window === undefined) return;
-        if (progress.progress < lastProgress) return;
-        lastProgress = progress.progress;
         emit({ type: 'progress', data: progress });
       }, data => emit({ type: 'preview', data }));
       if (result.code !== 0) {

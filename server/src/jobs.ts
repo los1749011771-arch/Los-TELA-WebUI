@@ -123,7 +123,7 @@ export class JobQueue {
     for (const log of this.logs.get(id) ?? []) listener(log);
     const active = this.active?.id === id ? this.active : undefined;
     if (active?.latestProgress) listener(active.latestProgress);
-    else if (job.progress) listener({ type: 'progress', data: { progress: job.progress } });
+    else listener({ type: 'progress', data: { progress: job.progress } });
     if (isTerminal(job)) {
       listener(this.finalEvent(job));
       return () => {};
