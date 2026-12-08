@@ -126,7 +126,7 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
   };
   flag('--models', config?.modelsDir);
   flag('--preview', 'on');
-  flag('--prompt', request.prompt);
+  flag('--prompt', request.prompt.trim() ? request.prompt : request.shots?.[0]?.prompt ?? request.prompt);
   if (request.negativePrompt) flag('--prompt-neg', request.negativePrompt);
   flag('--size', `${request.width}x${request.height}`);
   flag('--frames', alignFrames(request.frames, request.mode));
@@ -144,6 +144,13 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
   };
   for (const [name, value] of Object.entries(options)) flag(`--${name}`, value);
   if (request.quant && request.quant !== 'auto') flag('--quant', `dit=${request.quant.replace(/^dit=/, '')}`);
+  flag('--canvas', request.canvas);
+  if (request.mask) flag('--mask', `${request.mask.absPath}${request.mask.invert ? ':invert' : ''}${request.mask.grow !== undefined ? `:grow=${request.mask.grow}` : ''}${request.mask.feather !== undefined ? `:feather=${request.mask.feather}` : ''}`);
+  flag('--denoise', request.denoise);
+  flag('--diff-diffusion', request.diffDiffusion);
+  if (request.facefix) command.push('--facefix');
+  if (request.shots?.length) flag('--shots', '@storyboard.json');
+  for (const refmod of request.refmods ?? []) flag('--refmod', refmod.strength === undefined && refmod.copies === undefined ? refmod.absPath : `${refmod.absPath}:${refmod.strength ?? 1}${refmod.copies === undefined ? '' : `:${refmod.copies}`}`);
   for (const ref of request.refs ?? []) flag('--ref', ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
   if (!request.loras?.length) flag('--lora', 'none');
   for (const lora of request.loras ?? []) {

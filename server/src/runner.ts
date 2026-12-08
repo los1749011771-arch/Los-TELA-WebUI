@@ -183,8 +183,17 @@ export async function runRender(
     try {
       const promptFile = join(temporary, 'prompt.txt');
       const negativePromptFile = join(temporary, 'negative.txt');
-      await writeFile(promptFile, job.request.prompt, 'utf8');
+      await writeFile(promptFile, job.request.prompt.trim() ? job.request.prompt : job.request.shots?.[0]?.prompt ?? '', 'utf8');
       if (job.request.negativePrompt) await writeFile(negativePromptFile, job.request.negativePrompt, 'utf8');
+      const shotsFile = job.request.shots?.length ? join(temporary, 'shots.json') : undefined;
+      if (shotsFile) await writeFile(shotsFile, JSON.stringify(job.request.shots!.map(shot => ({
+        prompt: shot.prompt,
+        ...(shot.promptNeg ? { prompt_neg: shot.promptNeg } : {}),
+        ...(shot.frames !== undefined ? { frames: shot.frames } : {}),
+        ...(shot.seed !== undefined ? { seed: shot.seed } : {}),
+        ...(shot.cfg !== undefined ? { cfg: shot.cfg } : {}),
+        ...(shot.chain !== undefined ? { chain: shot.chain } : {}),
+      }))), 'utf8');
       const models = await scanModels(config.modelsDir);
       const isImage = job.request.mode === 'H3-Image';
       const defaults = isImage ? models.defaults.image : models.defaults.video;
@@ -200,7 +209,7 @@ export async function runRender(
         imageVae: job.request.imageVae ?? defaults.imageVae,
       };
       const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
-      const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile });
+      const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile, shotsFile });
       let lastStderr = '';
       let lastErrorStderr = '';
       let lastProgress = job.progress;

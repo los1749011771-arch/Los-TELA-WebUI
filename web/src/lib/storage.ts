@@ -1,4 +1,4 @@
-import { samplers, type LoraSelection, type MediaKind, type ModelDefaults, type UploadedMedia } from '../api/client';
+import { samplers, type LoraSelection, type MediaKind, type ModelDefaults, type RefModSelection, type UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
 import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, resolveRenderSeed, seedControls, windowPresets } from './math';
@@ -11,6 +11,7 @@ export interface WorkbenchState {
   modelPicks: { video: ModelDefaults; image: ModelDefaults };
   loraPicks: { video: LoraSelection[]; image: LoraSelection[] };
   acceleration: Acceleration;
+  refmodPicks: RefModSelection[];
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -43,7 +44,7 @@ function numericInput(value: unknown, min: number, whole = true): string | undef
 function loadDraft(value: unknown, fallback: Draft): Draft {
   const draft = record(value);
   const mode = choice(draft.mode, ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image']) ?? fallback.mode;
-  return {
+  const loaded: Draft = {
     mode,
     prompt: string(draft.prompt) ?? fallback.prompt,
     negativePrompt: string(draft.negativePrompt) ?? fallback.negativePrompt,
@@ -57,6 +58,26 @@ function loadDraft(value: unknown, fallback: Draft): Draft {
     seedControl: choice(draft.seedControl, seedControls) ?? fallback.seedControl,
     audioMode: choice(draft.audioMode, ['generate', 'forced', 'none', 'custom']) ?? fallback.audioMode,
   };
+  for (const key of ['maskGrow', 'maskFeather'] as const) {
+    const value = numericInput(draft[key], 0) ?? fallback[key];
+    if (value !== undefined && Number(value) <= 512) loaded[key] = value;
+  }
+  const denoise = numericInput(draft.denoise, 0, false) ?? fallback.denoise;
+  if (denoise !== undefined && Number(denoise) <= 1) loaded.denoise = denoise;
+  for (const key of ['maskInvert', 'facefix', 'shotsEnabled'] as const) {
+    const value = typeof draft[key] === 'boolean' ? draft[key] : fallback[key];
+    if (value !== undefined) loaded[key] = value;
+  }
+  const diffDiffusion = choice(draft.diffDiffusion, ['auto', 'on', 'off']) ?? fallback.diffDiffusion;
+  if (diffDiffusion !== undefined) loaded.diffDiffusion = diffDiffusion;
+  const shots = loadList(draft.shots, item => {
+    const shot = record(item);
+    if (typeof shot.prompt !== 'string') return;
+    return { prompt: shot.prompt, frames: integer(shot.frames, 5) ? alignFrames(shot.frames) : 124,
+      seed: numericInput(shot.seed, -1) ?? '-1', chain: shot.chain === true };
+  })?.slice(0, 32) ?? fallback.shots;
+  if (shots !== undefined) loaded.shots = shots;
+  return loaded;
 }
 
 function loadModelPicks(value: unknown, fallback: ModelDefaults): ModelDefaults {
@@ -102,6 +123,7 @@ function loadUpload(value: unknown, kinds: readonly MediaKind[]): UploadedMedia 
 
 const slotKinds: Record<MediaSlot, readonly MediaKind[]> = {
   first: ['image'], last: ['image'], image: ['image'], audio: ['audio'], refs: ['image', 'video', 'audio'],
+  canvas: ['image', 'video'], mask: ['image', 'video'],
 };
 
 function loadMedia(value: unknown, fallback: Media): Media {
@@ -112,6 +134,15 @@ function loadMedia(value: unknown, fallback: Media): Media {
     if (items) media[slot] = slot === 'refs' ? items : items.slice(0, 1);
   }
   return media;
+}
+
+function loadRefMod(value: unknown): RefModSelection | undefined {
+  const item = record(value);
+  const absPath = absolutePath(item.absPath);
+  if (!absPath || !absPath.toLowerCase().endsWith('.safetensors')) return;
+  return { absPath,
+    strength: typeof item.strength === 'number' && Number.isFinite(item.strength) && item.strength >= 0 && item.strength <= 1 ? item.strength : 1,
+    copies: integer(item.copies, 1) && item.copies <= 10 ? item.copies : 1 };
 }
 
 function loadAcceleration(value: unknown, fallback: Acceleration): Acceleration {
@@ -171,6 +202,7 @@ export function loadWorkbenchState(fallback: WorkbenchState): WorkbenchState {
         image: loadList(loraPicks.image, loadLora) ?? fallback.loraPicks.image,
       },
       acceleration: loadAcceleration(stored.acceleration, fallback.acceleration),
+      refmodPicks: loadList(stored.refmodPicks, loadRefMod) ?? fallback.refmodPicks,
     };
   } catch {
     return fallback;

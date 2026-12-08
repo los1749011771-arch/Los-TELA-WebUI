@@ -8,7 +8,7 @@ const base: RenderRequest = {
   mode: 'T2VA', prompt: 'A "quoted" description\nwith a second line', width: 640, height: 384, frames: 22,
 };
 const files = {
-  outputPath: resolve('out.mp4'), promptFile: resolve('prompt file.txt'), negativePromptFile: resolve('negative.txt'),
+  outputPath: resolve('out.mp4'), promptFile: resolve('prompt file.txt'), negativePromptFile: resolve('negative.txt'), shotsFile: resolve('shots.json'),
 };
 const image = resolve('first frame.png');
 const audio = resolve('audio.wav');
@@ -91,5 +91,38 @@ describe('render arguments', () => {
     const argv = args({ loras: [{ absPath: first }, { absPath: second, strength: 0.45, mode: 'branch' }, { absPath: third, mode: 'ref' }] });
     expect(values(argv, '--lora')).toEqual([first, `${second}:0.45:branch`, `${third}:1:ref`]);
     expect(() => args({ loras: [{ absPath: 'relative.safetensors' }] })).toThrow(/absolute path/);
+  });
+
+  it('formats inpainting and FaceFix flags and rejects invalid combinations', () => {
+    const argv = args({ canvas: image, mask: { absPath: image, invert: true, grow: 0, feather: 32 }, denoise: 0.5, diffDiffusion: 'on', facefix: true });
+    expect(values(argv, '--canvas')).toEqual([image]);
+    expect(values(argv, '--mask')).toEqual([`${image}:invert:grow=0:feather=32`]);
+    expect(values(argv, '--denoise')).toEqual(['0.5']);
+    expect(values(argv, '--diff-diffusion')).toEqual(['on']);
+    expect(argv).toContain('--facefix');
+    expect(() => args({ mask: { absPath: image } })).toThrow(/requires canvas/);
+    expect(() => args({ facefix: true, canvas: image })).toThrow(/requires canvas and mask/);
+    expect(() => args({ canvas: audio })).toThrow(/image or video/);
+    expect(() => args({ mode: 'H3-Image', frames: 1, canvas: resolve('video.mp4') })).toThrow(/image/);
+    expect(() => args({ canvas: image, mask: { absPath: image, grow: 513 } })).toThrow(/grow/);
+  });
+
+  it('validates storyboards and requires a shots file', () => {
+    const shots = [{ prompt: 'First shot', frames: 22, seed: -1, cfg: 1.5, chain: false }];
+    expect(values(args({ prompt: '', shots }), '--shots')).toEqual([`@${files.shotsFile}`]);
+    expect(() => buildRenderArgs({ ...base, shots }, defaultConfig, { ...files, shotsFile: undefined })).toThrow(/shots file/);
+    expect(() => args({ mode: 'H3-Image', frames: 1, shots })).toThrow(/does not support shots/);
+    expect(() => args({ prompt: '', shots: [] })).toThrow(/Prompt is required/);
+    expect(() => args({ shots: [{ prompt: ' ', frames: 22 }] })).toThrow(/Shot prompt/);
+    expect(() => args({ shots: [{ prompt: 'one', frames: 23 }] })).toThrow(/17k/);
+    expect(() => args({ shots: Array.from({ length: 33 }, () => ({ prompt: 'scene' })) })).toThrow(/at most 32/);
+  });
+
+  it('formats RefMods and permits Ref2VA with a RefMod or canvas', () => {
+    const path = resolve('character.safetensors');
+    expect(values(args({ mode: 'Ref2VA', refmods: [{ absPath: path }, { absPath: path, copies: 2 }] }), '--refmod')).toEqual([path, `${path}:1:2`]);
+    expect(() => args({ mode: 'Ref2VA', canvas: image })).not.toThrow();
+    expect(() => args({ refmods: [{ absPath: path, strength: 1.1 }] })).toThrow(/strength/);
+    expect(() => args({ refmods: [{ absPath: resolve('bad.png') }] })).toThrow(/safetensors/);
   });
 });

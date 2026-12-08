@@ -117,6 +117,13 @@ Default `modelsDir`: `E:\ComfyUI-aki-v3\ComfyUI\models`
   - `-o <absPath>`
   - `--crf <0..51>` (default `18`)
   - `--pix-fmt <yuv420p|yuv444p>`
+  - `--canvas <absolute image|video path>` (image only for `H3-Image`)
+  - `--mask <absolute image|video path>[:invert][:grow=<0..512>][:feather=<0..512>]` (requires canvas; image only for `H3-Image`)
+  - `--denoise <0..1>` and `--diff-diffusion <auto|on|off>` for localized inpainting
+  - `--facefix` (requires canvas and mask)
+  - `--shots @<shots.json>` for up to 32 video storyboard shots; shot prompts may replace an empty top-level prompt
+  - Repeatable `--refmod <absolute .safetensors path>[:strength[:copies]]` (`strength` 0..1, `copies` 1..10)
+- **RefMod builder**: `tela refmod --models <bridgeDir> --ref <absolute media path[:size]> ... -o <data/refmods/name.safetensors>` with optional `--concept`, `--description`, `--retention`, `--mask`, `--size`, and `--dtype`. Built assets live only in Tela WebUI's `data/refmods/`.
 - **Sampling & Acceleration**:
   - `--sampler <lcm|euler|piflow|res_multistep|er_sde|euler_ancestral|dpmpp_2m|dpmpp_2m_sde|dpmpp_3m_sde>`
   - `--steps <N>`
@@ -158,6 +165,9 @@ Default `modelsDir`: `E:\ComfyUI-aki-v3\ComfyUI\models`
 - `DELETE /api/jobs/:id` → Removes job record (and optionally output file)
 - `GET /api/outputs/:filename` → Serves output video/image with HTTP Range support for video scrubbing
 - `POST /api/vram/free` → Calls `tela serve` `POST /free` if running (or stops idle serve / simulates release in mock mode) and returns `{ ok, freedAt, message }`
+- `GET /api/refmods` → Lists `.safetensors` assets in `data/refmods/`
+- `POST /api/refmods` → Validates reference media and builds a RefMod (mock mode writes a minimal safetensors placeholder)
+- `DELETE /api/refmods/:name` → Removes a named RefMod from `data/refmods/`
 
 ---
 

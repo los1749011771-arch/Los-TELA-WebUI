@@ -1,6 +1,6 @@
 import { extname, isAbsolute } from 'node:path';
 import { InputError, isObject, vramBudgets } from './config.js';
-import { samplers, type Config, type LoraSelection, type MediaKind, type RenderReference, type RenderRequest } from './types.js';
+import { samplers, type Config, type LoraSelection, type MaskOptions, type MediaKind, type RefModSelection, type RenderReference, type RenderRequest, type StoryboardShot } from './types.js';
 
 const mediaExtensions: Record<string, MediaKind> = {
   '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image', '.bmp': 'image',
@@ -53,7 +53,7 @@ function parseLora(value: unknown): LoraSelection {
   };
 }
 
-function parseReference(value: unknown): RenderReference {
+export function parseReference(value: unknown): RenderReference {
   if (!isObject(value)) throw new InputError('Invalid reference');
   const absPath = absolute(value.absPath, 'Reference path');
   const kind = mediaKind(absPath);
@@ -66,11 +66,62 @@ function parseReference(value: unknown): RenderReference {
   return { absPath, kind, size };
 }
 
+function visualPath(value: unknown, label: string, imageOnly = false): string {
+  const path = absolute(value, label);
+  const kind = mediaKind(path);
+  if (kind !== 'image' && (imageOnly || kind !== 'video')) throw new InputError(`${label} must be ${imageOnly ? 'an image' : 'an image or video'}`);
+  return path;
+}
+
+function parseMask(value: unknown, imageOnly: boolean): MaskOptions {
+  if (!isObject(value)) throw new InputError('Invalid mask');
+  const mask: MaskOptions = { absPath: visualPath(value.absPath, 'mask path', imageOnly) };
+  if (value.invert !== undefined) {
+    if (typeof value.invert !== 'boolean') throw new InputError('Invalid mask invert');
+    mask.invert = value.invert;
+  }
+  if (value.grow !== undefined) mask.grow = number(value.grow, 'mask grow', 0, 512);
+  if (value.feather !== undefined) mask.feather = number(value.feather, 'mask feather', 0, 512);
+  return mask;
+}
+
+function parseShot(value: unknown): StoryboardShot {
+  if (!isObject(value)) throw new InputError('Invalid storyboard shot');
+  const prompt = string(value.prompt, 'shot prompt');
+  if (!prompt.trim()) throw new InputError('Shot prompt is required');
+  const shot: StoryboardShot = { prompt };
+  if (value.promptNeg !== undefined) shot.promptNeg = string(value.promptNeg, 'shot negative prompt');
+  if (value.frames !== undefined) {
+    shot.frames = number(value.frames, 'shot frames', 5);
+    if ((shot.frames - 5) % 17) throw new InputError('Shot frames must follow 17k + 5');
+  }
+  if (value.seed !== undefined) shot.seed = number(value.seed, 'shot seed', -1);
+  if (value.cfg !== undefined) shot.cfg = number(value.cfg, 'shot cfg', 0, Infinity, false);
+  if (value.chain !== undefined) {
+    if (typeof value.chain !== 'boolean') throw new InputError('Invalid shot chain');
+    shot.chain = value.chain;
+  }
+  return shot;
+}
+
+function parseRefmod(value: unknown): RefModSelection {
+  if (!isObject(value)) throw new InputError('Invalid RefMod');
+  const absPath = absolute(value.absPath, 'RefMod path');
+  if (extname(absPath).toLowerCase() !== '.safetensors') throw new InputError('RefMod must be a .safetensors file');
+  return { absPath,
+    strength: value.strength === undefined ? undefined : number(value.strength, 'RefMod strength', 0, 1, false),
+    copies: value.copies === undefined ? undefined : number(value.copies, 'RefMod copies', 1, 10),
+  };
+}
+
 export function validateRenderRequest(value: unknown): RenderRequest {
   if (!isObject(value)) throw new InputError('Render request must be an object');
   const mode = choice(value.mode, 'mode', ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image']);
   const prompt = string(value.prompt, 'prompt');
-  if (!prompt.trim()) throw new InputError('Prompt is required');
+  const shots = list(value.shots, 'shots', parseShot);
+  if (shots && shots.length > 32) throw new InputError('A storyboard supports at most 32 shots');
+  if (mode === 'H3-Image' && shots !== undefined) throw new InputError('H3-Image does not support shots');
+  if (!prompt.trim() && !shots?.length) throw new InputError('Prompt is required');
   const width = number(value.width, 'width', 32);
   const height = number(value.height, 'height', 32);
   if (width % 32 || height % 32) throw new InputError('Width and height must be multiples of 32');
@@ -79,7 +130,7 @@ export function validateRenderRequest(value: unknown): RenderRequest {
     throw new InputError(mode === 'H3-Image' ? 'H3-Image requires one frame' : 'Video frames must follow 17k + 5');
   }
 
-  const request: RenderRequest = { mode, prompt, width, height, frames };
+  const request: RenderRequest = { mode, prompt, width, height, frames, shots };
   for (const key of ['checkpoint', 'textEncoder', 'videoVae', 'audioVae', 'firstFrame', 'lastFrame'] as const) {
     if (value[key] !== undefined) request[key] = absolute(value[key], key);
   }
@@ -89,6 +140,19 @@ export function validateRenderRequest(value: unknown): RenderRequest {
 
   request.loras = list(value.loras, 'loras', parseLora);
   request.refs = list(value.refs, 'refs', parseReference);
+  request.refmods = list(value.refmods, 'refmods', parseRefmod);
+  if (value.canvas !== undefined) request.canvas = visualPath(value.canvas, 'canvas', mode === 'H3-Image');
+  if (value.mask !== undefined) {
+    request.mask = parseMask(value.mask, mode === 'H3-Image');
+    if (!request.canvas) throw new InputError('Mask requires canvas');
+  }
+  if (value.facefix !== undefined) {
+    if (typeof value.facefix !== 'boolean') throw new InputError('Invalid facefix');
+    request.facefix = value.facefix;
+    if (request.facefix && (!request.canvas || !request.mask)) throw new InputError('FaceFix requires canvas and mask');
+  }
+  if (value.denoise !== undefined) request.denoise = number(value.denoise, 'denoise', 0, 1, false);
+  if (value.diffDiffusion !== undefined) request.diffDiffusion = choice(value.diffDiffusion, 'diffDiffusion', ['auto', 'on', 'off']);
   const visualRefs = request.refs?.some(ref => ref.kind !== 'audio') ?? false;
   if (mode === 'FL2VA') {
     if (!request.firstFrame) throw new InputError('FL2VA requires firstFrame');
@@ -97,7 +161,7 @@ export function validateRenderRequest(value: unknown): RenderRequest {
     throw new InputError('First and last frames are only supported in FL2VA');
   }
   if (mode === 'T2VA' && visualRefs) throw new InputError('T2VA cannot use visual references');
-  if (mode === 'Ref2VA' && !visualRefs) throw new InputError('Ref2VA requires a visual reference');
+  if (mode === 'Ref2VA' && !visualRefs && !request.refmods?.length && !request.canvas) throw new InputError('Ref2VA requires a visual reference, RefMod, or canvas');
 
   if (value.negativePrompt !== undefined) request.negativePrompt = string(value.negativePrompt, 'negativePrompt');
   if (value.imageVae !== undefined) {
@@ -130,6 +194,7 @@ export interface RenderFiles {
   outputPath: string;
   promptFile: string;
   negativePromptFile?: string;
+  shotsFile?: string;
 }
 
 export function buildRenderArgs(value: unknown, config: Config, files: RenderFiles): string[] {
@@ -157,6 +222,19 @@ export function buildRenderArgs(value: unknown, config: Config, files: RenderFil
     if (option !== undefined) args.push(`--${flag}`, String(option));
   }
   if (request.quant && request.quant !== 'auto') args.push('--quant', `dit=${request.quant}`);
+  if (request.canvas) args.push('--canvas', request.canvas);
+  if (request.mask) args.push('--mask', `${request.mask.absPath}${request.mask.invert ? ':invert' : ''}${request.mask.grow !== undefined ? `:grow=${request.mask.grow}` : ''}${request.mask.feather !== undefined ? `:feather=${request.mask.feather}` : ''}`);
+  if (request.denoise !== undefined) args.push('--denoise', String(request.denoise));
+  if (request.diffDiffusion) args.push('--diff-diffusion', request.diffDiffusion);
+  if (request.facefix) args.push('--facefix');
+  if (request.shots?.length) {
+    if (!files.shotsFile) throw new Error('Storyboard shots file is required');
+    args.push('--shots', `@${files.shotsFile}`);
+  }
+  for (const refmod of request.refmods ?? []) {
+    args.push('--refmod', refmod.strength === undefined && refmod.copies === undefined ? refmod.absPath
+      : `${refmod.absPath}:${refmod.strength ?? 1}${refmod.copies === undefined ? '' : `:${refmod.copies}`}`);
+  }
   for (const ref of request.refs ?? []) args.push('--ref', ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
   if (!request.loras?.length) args.push('--lora', 'none');
   for (const lora of request.loras ?? []) {

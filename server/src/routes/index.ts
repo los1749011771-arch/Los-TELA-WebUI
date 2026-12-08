@@ -12,6 +12,7 @@ import { engineState, freeVram, getTelaVersion, isServeRunning, runDoctor } from
 import { h3ModelSubdirs, modelCategories, scanModels } from '../scanner.js';
 import { buildUploadFilename, writableStoragePath } from '../storage.js';
 import { mediaKind } from '../tela-args.js';
+import { createRefMod, deleteRefMod, listRefMods } from '../refmods.js';
 
 const uploadLimit = 512 * 1024 * 1024;
 const outputName = /^[^<>:"/\\|?*\x00-\x1f]+\.(?:mp4|png)$/i;
@@ -111,6 +112,13 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
   app.get('/api/config', () => configStore.get());
   app.put<{ Body: unknown }>('/api/config', request => configStore.update(request.body));
   app.get('/api/models', () => scanModels(configStore.get().modelsDir));
+  app.get('/api/refmods', async () => ({ refmods: await listRefMods(configStore.get()) }));
+  app.post<{ Body: unknown }>('/api/refmods', async (request, reply) =>
+    reply.code(201).send({ refmod: await createRefMod(configStore.get(), request.body) }));
+  app.delete<{ Params: { name: string } }>('/api/refmods/:name', async request => {
+    await deleteRefMod(configStore.get(), request.params.name);
+    return { ok: true };
+  });
   app.get('/api/models/catalog', async () => {
     const { modelsDir } = configStore.get();
     const models = await scanModels(modelsDir);

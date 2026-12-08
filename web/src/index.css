@@ -210,6 +210,19 @@ button.danger:hover:not(:disabled) { background: #F87171; border-color: #F87171;
 .disclosure[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
 .disclosure > summary:hover { color: var(--accent-primary); }
 .disclosure-content, .negative textarea { margin-top: 8px; }
+.creator-disclosure { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.creator-disclosure > summary { display: flex; align-items: center; gap: 8px; }
+.status-pill { margin-left: auto; padding: 2px 6px; color: var(--accent-primary); background: var(--accent-primary-dim); border-radius: var(--radius-sm); font: 11px var(--font-mono); }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text-primary); font-size: 13px; cursor: pointer; }
+.check-row:has(input:disabled) { color: var(--text-muted); cursor: not-allowed; }
+.shot-card, .refmod-row { min-width: 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-surface); }
+.shot-card { display: grid; gap: 9px; }
+.shot-card strong { font-size: 12px; }
+.refmod-list { display: grid; gap: 6px; }
+.refmod-row .fields { margin-top: 8px; }
+.refmod-row .lora-check { min-width: 0; }
+.refmod-row .lora-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refmod-dialog { width: min(540px, calc(100% - 24px)); }
 .window-controls { margin-top: 5px; }
 .window-telemetry { color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .window-telemetry strong { color: var(--text-primary); font-weight: 600; }

@@ -56,6 +56,21 @@ export interface LoraSelection {
   mode?: 'fold' | 'branch' | 'ref';
 }
 
+export interface MaskOptions { absPath: string; invert?: boolean; grow?: number; feather?: number }
+export interface StoryboardShot { prompt: string; promptNeg?: string; frames?: number; seed?: number; cfg?: number; chain?: boolean }
+export interface RefModSelection { absPath: string; strength?: number; copies?: number }
+export interface RefModAsset { name: string; absPath: string; sizeBytes: number; modifiedAt: string }
+export interface CreateRefModPayload {
+  name: string;
+  refs: RenderReference[];
+  concept?: string;
+  description?: string;
+  retention?: string;
+  mask?: string;
+  size?: string;
+  dtype?: 'f32' | 'f16' | 'bf16';
+}
+
 export interface RenderRequest {
   mode: RenderMode;
   prompt: string;
@@ -72,6 +87,13 @@ export interface RenderRequest {
   firstFrame?: string;
   lastFrame?: string;
   refs?: RenderReference[];
+  canvas?: string;
+  mask?: MaskOptions;
+  denoise?: number;
+  diffDiffusion?: 'auto' | 'on' | 'off';
+  facefix?: boolean;
+  shots?: StoryboardShot[];
+  refmods?: RefModSelection[];
   seed?: number;
   audio?: string;
   crf?: number;

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   api, errorMessage, type Config, type DoctorResponse, type Health, type JobRecord,
-  type ModelDefaults, type RenderRequest, type ScannedModels,
+  type ModelDefaults, type RefModAsset, type RenderRequest, type ScannedModels,
 } from './api/client';
 import { useJobStream } from './api/useJobStream';
 import { Composition } from './components/Composition';
 import { Modal } from './components/controls';
 import { ModelSetupModal } from './components/ModelSetupModal';
+import { RefModModal } from './components/RefModModal';
 import { ModelRail, modelFields } from './components/ModelRail';
 import { isActive, Monitor } from './components/Monitor';
 import { SettingsDialog, UtilityBar } from './components/UtilityBar';
@@ -21,12 +22,13 @@ const createDefaultWorkbench = (): WorkbenchState => ({
   media: {},
   modelPicks: { video: {}, image: {} },
   loraPicks: { video: [], image: [] },
+  refmodPicks: [],
   acceleration: { quant: 'auto', spark: 'off', stepCache: 'off', windowPreset: 'auto' },
 });
 
 export default function App() {
   const [workbench, setWorkbench] = useState(() => loadWorkbenchState(createDefaultWorkbench()));
-  const { draft, media, modelPicks, loraPicks, acceleration } = workbench;
+  const { draft, media, modelPicks, loraPicks, refmodPicks, acceleration } = workbench;
   const lastSaved = useRef(workbench);
   const [uploadCount, setUploadCount] = useState(0);
   const [health, setHealth] = useState<Health>();
@@ -34,6 +36,8 @@ export default function App() {
   const [doctorError, setDoctorError] = useState(false);
   const [config, setConfig] = useState<Config>();
   const [models, setModels] = useState<ScannedModels>();
+  const [refmods, setRefmods] = useState<RefModAsset[]>([]);
+  const [refmodModalOpen, setRefmodModalOpen] = useState(false);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -73,6 +77,7 @@ export default function App() {
     setConnectionError('');
     const results = await Promise.allSettled([
       api.health().then(setHealth), api.config().then(setConfig), api.models().then(setModels),
+      api.refmods().then(({ refmods }) => setRefmods(refmods)),
       api.jobs().then(({ jobs }) => { setJobs(jobs); setHistoryLoaded(true); }),
       api.doctor().then(result => { setDoctor(result); setDoctorError(false); }, () => setDoctorError(true)),
     ]);
@@ -110,6 +115,10 @@ export default function App() {
   );
   const refs = (image ? media.image : draft.mode === 'Ref2VA' ? media.refs : undefined)
     ?.map(({ absPath, kind }) => ({ absPath, kind }));
+  const activeRefmods = refmodPicks.filter(pick => refmods.some(asset => asset.absPath === pick.absPath));
+  const shots = !image && draft.shotsEnabled ? (draft.shots ?? []).map(shot => ({
+    prompt: shot.prompt, frames: alignFrames(shot.frames), seed: Number(shot.seed), chain: shot.chain,
+  })) : undefined;
   const request: RenderRequest = {
     ...dimensions,
     mode: draft.mode,
@@ -123,6 +132,15 @@ export default function App() {
     imageVae: selection.imageVae || undefined,
     loras,
     refs,
+    refmods: activeRefmods,
+    canvas: media.canvas?.[0]?.absPath,
+    mask: media.mask?.[0] ? { absPath: media.mask[0].absPath, invert: draft.maskInvert,
+      grow: draft.maskGrow === undefined || draft.maskGrow === '' ? undefined : Number(draft.maskGrow),
+      feather: draft.maskFeather === undefined || draft.maskFeather === '' ? undefined : Number(draft.maskFeather) } : undefined,
+    denoise: draft.denoise === undefined || draft.denoise === '' ? undefined : Number(draft.denoise),
+    diffDiffusion: draft.diffDiffusion,
+    facefix: draft.facefix,
+    shots,
     firstFrame: draft.mode === 'FL2VA' ? media.first?.[0]?.absPath : undefined,
     lastFrame: draft.mode === 'FL2VA' ? media.last?.[0]?.absPath : undefined,
     audio: image ? undefined : draft.audioMode === 'custom' ? media.audio?.[0]?.absPath : draft.audioMode,
@@ -139,9 +157,12 @@ export default function App() {
   };
 
   async function render() {
-    const validation = !request.prompt.trim() ? '请输入正向提示词。'
+    const validation = draft.shotsEnabled && (!shots?.length || shots.some(shot => !shot.prompt.trim() || !Number.isInteger(shot.seed) || shot.seed < -1)) ? '请为每个镜头填写提示词和有效种子。'
+      : !request.prompt.trim() && !shots?.length ? '请输入正向提示词。'
+      : request.mask && !request.canvas ? '遮罩需要先添加底图或原视频。'
+      : request.facefix && (!request.canvas || !request.mask) ? '高清修脸需要底图和遮罩。'
       : draft.mode === 'FL2VA' && !request.firstFrame ? '请为 FL2VA 添加首帧。'
-      : draft.mode === 'Ref2VA' && !refs?.some(ref => ref.kind !== 'audio') ? '请至少添加一张参考图片或一段参考视频。'
+      : draft.mode === 'Ref2VA' && !refs?.some(ref => ref.kind !== 'audio') && !activeRefmods.length && !request.canvas ? '请添加参考图片、视频、RefMod 或底图。'
       : !image && draft.audioMode === 'custom' && !request.audio ? '请添加外部音频文件。'
       : '';
     if (validation) { setError(validation); return; }
@@ -214,6 +235,14 @@ export default function App() {
         loras={loras} setLoras={values => setWorkbench(previous => ({
           ...previous, loraPicks: { ...previous.loraPicks, [group]: values },
         }))}
+        refmods={refmods} refmodPicks={activeRefmods}
+        setRefmodPicks={values => setWorkbench(previous => ({ ...previous, refmodPicks: values }))}
+        onCreateRefMod={() => setRefmodModalOpen(true)}
+        onDeleteRefMod={name => { void api.deleteRefMod(name).then(() => {
+          const removed = refmods.find(item => item.name === name);
+          setRefmods(previous => previous.filter(item => item.name !== name));
+          if (removed) setWorkbench(previous => ({ ...previous, refmodPicks: previous.refmodPicks.filter(item => item.absPath !== removed.absPath) }));
+        }).catch(failure => setError(errorMessage(failure))); }}
         acceleration={{ ...acceleration, vramBudget: request.vramBudget }}
         setAcceleration={patch => setWorkbench(previous => ({ ...previous, acceleration: { ...previous.acceleration, ...patch } }))} />
       <Composition draft={draft} update={patch => {
@@ -225,7 +254,9 @@ export default function App() {
       }}
         request={request} config={config} media={media}
         setMedia={(slot, items) => {
-          setWorkbench(previous => ({ ...previous, media: { ...previous.media, [slot]: items } }));
+          setWorkbench(previous => ({ ...previous, media: { ...previous.media, [slot]: items },
+            draft: (slot === 'canvas' || slot === 'mask') && !items.length
+              ? { ...previous.draft, facefix: false } : previous.draft }));
           setError('');
         }}
         onUploadBusy={delta => setUploadCount(previous => previous + delta)} uploading={uploadCount > 0}
@@ -247,6 +278,7 @@ export default function App() {
       }}
       onModelsScanned={setModels}
       onStandaloneInitialized={dir => { setStandaloneDir(dir); saveStandaloneDir(dir); }} />}
+    {refmodModalOpen && <RefModModal onClose={() => setRefmodModalOpen(false)} onUploadBusy={delta => setUploadCount(previous => previous + delta)} onCreated={() => { void api.refmods().then(({ refmods }) => setRefmods(refmods)).catch(failure => setError(errorMessage(failure))); }} />}
     {settings && <SettingsDialog initial={settings} onClose={() => setSettings(undefined)}
       onSave={async next => {
         const saved = await api.saveConfig(next);

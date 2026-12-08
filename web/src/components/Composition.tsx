@@ -22,7 +22,7 @@ const seedControlNotes: Record<SeedControl, string> = {
   decrement: '下次种子减 1，达到 0 后回到上限。',
 };
 
-export type MediaSlot = 'first' | 'last' | 'refs' | 'image' | 'audio';
+export type MediaSlot = 'first' | 'last' | 'refs' | 'image' | 'audio' | 'canvas' | 'mask';
 export type Media = Partial<Record<MediaSlot, UploadedMedia[]>>;
 export type AudioMode = 'generate' | 'forced' | 'none' | 'custom';
 export interface Draft {
@@ -38,6 +38,14 @@ export interface Draft {
   seed: string;
   seedControl: SeedControl;
   audioMode: AudioMode;
+  maskInvert?: boolean;
+  maskGrow?: string;
+  maskFeather?: string;
+  denoise?: string;
+  diffDiffusion?: 'auto' | 'on' | 'off';
+  facefix?: boolean;
+  shotsEnabled?: boolean;
+  shots?: Array<{ prompt: string; frames: number; seed: string; chain: boolean }>;
 }
 
 export function Composition({ draft, update, request, config, media, setMedia, onUploadBusy, uploading,
@@ -105,13 +113,45 @@ export function Composition({ draft, update, request, config, media, setMedia, o
 
           <label className="field">
             <span className="section-head"><span className="label">正向提示词</span><span className="muted mono">{draft.prompt.length} 字符</span></span>
-            <textarea name="prompt" required rows={6} placeholder="描述画面、动作和声音…" value={draft.prompt} onChange={event => update({ prompt: event.target.value })} />
+            <textarea name="prompt" required={!(draft.shotsEnabled && draft.shots?.some(shot => shot.prompt.trim()))} rows={6} placeholder="描述画面、动作和声音…" value={draft.prompt} onChange={event => update({ prompt: event.target.value })} />
           </label>
           <details className="disclosure negative">
             <summary>负向提示词</summary>
             <textarea name="negativePrompt" aria-label="负向提示词" rows={3} placeholder="描述想避免的画面元素…" value={draft.negativePrompt}
               onChange={event => update({ negativePrompt: event.target.value })} />
           </details>
+          <details className="disclosure creator-disclosure">
+            <summary>局部重绘 / 修脸 {media.canvas?.length ? <span className="status-pill">已添加底图</span> : null}</summary>
+            <div className="stack disclosure-content">
+              <UploadSlot {...slot('canvas')} label="底图 / 原视频 (Canvas)" kinds={image ? ['image'] : ['image', 'video']} />
+              <UploadSlot {...slot('mask')} label="遮罩 (Mask)" kinds={image ? ['image'] : ['image', 'video']} hint="白色重绘 · 黑色保留 · 灰色羽化" />
+              <div className="fields three">
+                <label className="field"><span className="label">重绘幅度 (Denoise 0..1)</span><input name="denoise" type="number" min={0} max={1} step="any" value={draft.denoise ?? ''} onChange={event => update({ denoise: event.target.value })} /></label>
+                <label className="field"><span className="label">羽化 (Feather px)</span><input name="maskFeather" type="number" min={0} max={512} step={1} value={draft.maskFeather ?? ''} onChange={event => update({ maskFeather: event.target.value })} /></label>
+                <label className="field"><span className="label">扩展 (Grow px)</span><input name="maskGrow" type="number" min={0} max={512} step={1} value={draft.maskGrow ?? ''} onChange={event => update({ maskGrow: event.target.value })} /></label>
+              </div>
+              <Select label="差分扩散" value={draft.diffDiffusion ?? 'auto'} options={[{ value: 'auto', label: '自动' }, { value: 'on', label: '开启' }, { value: 'off', label: '关闭' }]} onChange={diffDiffusion => update({ diffDiffusion })} />
+              <label className="check-row"><input type="checkbox" checked={draft.maskInvert ?? false} onChange={event => update({ maskInvert: event.target.checked })} />反转遮罩</label>
+              <label className="check-row"><input type="checkbox" checked={draft.facefix ?? false} disabled={!media.canvas?.length || !media.mask?.length} onChange={event => update({ facefix: event.target.checked })} />高清修脸 (--facefix)</label>
+              {(!media.canvas?.length || !media.mask?.length) && <p className="field-note">修脸需要先添加底图和遮罩。</p>}
+            </div>
+          </details>
+          {!image && <details className="disclosure creator-disclosure">
+            <summary>多镜头分镜 {draft.shotsEnabled && <span className="status-pill">已启用 · {draft.shots?.length ?? 0} 镜</span>}</summary>
+            <div className="stack disclosure-content">
+              <label className="check-row"><input type="checkbox" checked={draft.shotsEnabled ?? false} onChange={event => update({ shotsEnabled: event.target.checked, shots: event.target.checked && !draft.shots?.length ? [{ prompt: '', frames: 124, seed: '-1', chain: false }] : draft.shots })} />启用多镜头分镜 (--shots)</label>
+              {draft.shotsEnabled && <>
+                {(draft.shots ?? []).map((shot, index) => <div className="shot-card" key={index}>
+                  <div className="section-head"><strong>镜头 {index + 1}</strong><button type="button" className="small muted" aria-label={`删除镜头 ${index + 1}`} onClick={() => update({ shots: draft.shots?.filter((_, i) => i !== index) })}>删除</button></div>
+                  <label className="field"><span className="label">镜头提示词</span><textarea name={`shotPrompt${index}`} rows={3} required value={shot.prompt} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, prompt: event.target.value } : item) })} /></label>
+                  <div className="fields two"><label className="field"><span className="label">帧数</span><input name={`shotFrames${index}`} type="number" min={5} step={1} value={shot.frames} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, frames: alignFrames(Number(event.target.value)) } : item) })} /></label>
+                    <label className="field"><span className="label">种子</span><input name={`shotSeed${index}`} type="number" min={-1} step={1} value={shot.seed} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, seed: event.target.value } : item) })} /></label></div>
+                  <label className="check-row"><input type="checkbox" checked={shot.chain} onChange={event => update({ shots: draft.shots?.map((item, i) => i === index ? { ...item, chain: event.target.checked } : item) })} />衔接上一镜</label>
+                </div>)}
+                <button type="button" className="small" disabled={(draft.shots?.length ?? 0) >= 32} onClick={() => update({ shots: [...(draft.shots ?? []), { prompt: '', frames: 124, seed: '-1', chain: false }] })}>+ 添加镜头</button>
+              </>}
+            </div>
+          </details>}
         </section>
 
         <section className="panel-section stack" aria-labelledby="output-title">

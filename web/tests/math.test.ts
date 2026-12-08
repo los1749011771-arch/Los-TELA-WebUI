@@ -170,4 +170,17 @@ describe('CLI preview', () => {
     expect(preview).toContain('--frames 1');
     expect(preview).toContain('-o render.png');
   });
+
+  it('previews inpainting, storyboard, and RefMod arguments', () => {
+    const preview = buildCliPreview({ ...request, prompt: '', canvas: 'D:/uploads/canvas.png',
+      mask: { absPath: 'D:/uploads/mask.png', invert: true, grow: 0, feather: 16 },
+      denoise: 0.4, diffDiffusion: 'off', facefix: true,
+      shots: [{ prompt: 'First scene', frames: 22 }],
+      refmods: [{ absPath: 'D:/data/refmods/hero.safetensors', copies: 2 }],
+    });
+    expect(preview).toContain('--canvas D:/uploads/canvas.png');
+    expect(preview).toContain('--mask D:/uploads/mask.png:invert:grow=0:feather=16');
+    expect(preview).toContain('--denoise 0.4 --diff-diffusion off --facefix --shots');
+    expect(preview).toContain('--refmod D:/data/refmods/hero.safetensors:1:2');
+  });
 });

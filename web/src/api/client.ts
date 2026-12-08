@@ -10,6 +10,7 @@ export { samplers } from '../../../server/src/types';
 export type {
   Config, DoctorResponse, JobRecord, LoraSelection, MediaKind, ModelAsset, ModelDefaults,
   RenderMode, RenderRequest, SamplerType, ScannedModels, SseEvent, VramBudget,
+  MaskOptions, StoryboardShot, RefModSelection, RefModAsset, CreateRefModPayload,
 } from '../../../server/src/types';
 
 export interface Health {
@@ -78,6 +79,10 @@ export const api = {
   config: () => request<Config>('/config'),
   saveConfig: (config: Partial<Config>) => request<Config>('/config', json('PUT', config)),
   models: () => request<ScannedModels>('/models'),
+  refmods: () => request<{ refmods: import('../../../server/src/types').RefModAsset[] }>('/refmods'),
+  createRefMod: (payload: import('../../../server/src/types').CreateRefModPayload) =>
+    request<{ refmod: import('../../../server/src/types').RefModAsset }>('/refmods', json('POST', payload)),
+  deleteRefMod: (name: string) => request<{ ok: boolean }>(`/refmods/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   modelCatalog: () => request<ModelCatalog>('/models/catalog'),
   initModelsDir: (dir?: string) =>
     request<{ config: Config; models: ScannedModels }>('/models/init-dir', json('POST', { dir })),

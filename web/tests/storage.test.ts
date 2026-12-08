@@ -12,6 +12,7 @@ const fallback: WorkbenchState = {
   media: {},
   modelPicks: { video: {}, image: {} },
   loraPicks: { video: [], image: [] },
+  refmodPicks: [],
   acceleration: { quant: 'auto', spark: 'off', stepCache: 'off', windowPreset: 'auto' },
 };
 
@@ -43,10 +44,13 @@ describe('workbench storage', () => {
       draft: {
         mode: 'Ref2VA', prompt: 'A scene\nwith movement', negativePrompt: 'blur', aspect: '9:16', mp: '0.75',
         frames: 73, sampler: 'euler', steps: '14', cfg: '2.5', seed: '42', seedControl: 'fixed', audioMode: 'custom',
+        maskInvert: true, maskGrow: '12', maskFeather: '8', denoise: '0.45', diffDiffusion: 'on', facefix: true,
+        shotsEnabled: true, shots: [{ prompt: 'Close-up', frames: 39, seed: '-1', chain: false }],
       },
-      media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image] },
+      media: { refs: [image, audio], first: [image], last: [image], audio: [audio], image: [image], canvas: [image], mask: [image] },
       modelPicks: { video: { checkpoint: 'D:/models/video.safetensors', textEncoder: '' }, image: { imageVae: 'off' } },
       loraPicks: { video: [{ absPath: stylePath, strength: 5, mode: 'branch' }], image: [{ absPath: stylePath, strength: 0.75 }] },
+      refmodPicks: [{ absPath: stylePath, strength: 0.8, copies: 2 }],
       acceleration: { quant: 'nvfp4a8', vramBudget: '12gb', spark: 'on', stepCache: 'tea', windowPreset: 'custom', windowFrames: 56, windowOverlap: 0 },
     };
 
@@ -130,6 +134,7 @@ describe('workbench storage', () => {
       media: { refs: [image], audio: [] },
       modelPicks: { video: { textEncoder: 'D:/models/encoder.safetensors' }, image: {} },
       loraPicks: { video: [{ absPath: stylePath }], image: [] },
+      refmodPicks: [],
       acceleration: { ...fallback.acceleration, vramBudget: '12gb' },
     });
   });

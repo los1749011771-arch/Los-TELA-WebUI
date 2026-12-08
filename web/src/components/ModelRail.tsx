@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
-import { ChevronDown, Layers3, Search } from 'lucide-react';
-import type { LoraSelection, ModelDefaults, RenderRequest, ScannedModels } from '../api/client';
+import { ChevronDown, Layers3, Search, Trash2 } from 'lucide-react';
+import type { LoraSelection, ModelDefaults, RefModAsset, RefModSelection, RenderRequest, ScannedModels } from '../api/client';
 import { localizeScanWarning } from '../lib/locale';
 import { resolveWindowPreset, windowPresets, type WindowPreset } from '../lib/math';
 import { clearFieldError, localizeInvalidField, Select, Segments } from './controls';
@@ -63,10 +63,12 @@ function LoraStrength({ name, strength, onChange }: {
   </div>;
 }
 
-export function ModelRail({ models, image, frames, selection, setModel, loras, setLoras, acceleration, setAcceleration }: {
+export function ModelRail({ models, image, frames, selection, setModel, loras, setLoras, refmods, refmodPicks, setRefmodPicks, onCreateRefMod, onDeleteRefMod, acceleration, setAcceleration }: {
   models?: ScannedModels; image: boolean; frames: number; selection: ModelDefaults;
   setModel: (key: keyof ModelDefaults, value: string) => void; loras: LoraSelection[];
   setLoras: (loras: LoraSelection[]) => void; acceleration: Acceleration; setAcceleration: (patch: Acceleration) => void;
+  refmods: RefModAsset[]; refmodPicks: RefModSelection[]; setRefmodPicks: (items: RefModSelection[]) => void;
+  onCreateRefMod: () => void; onDeleteRefMod: (name: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -138,6 +140,24 @@ export function ModelRail({ models, image, frames, selection, setModel, loras, s
             </div>;
           })}
           {!visibleLoras.length && <p className="muted empty-list">{!models ? '正在扫描模型…' : groupLoras.length ? '未找到匹配的 LoRA。' : '未找到兼容的 LoRA。'}</p>}
+        </div>
+      </section>
+      <section className="panel-section stack" aria-labelledby="refmod-title">
+        <div className="section-head"><h3 id="refmod-title">角色 / 概念模块 (RefMod)</h3><span className="muted mono">已挂载 {refmodPicks.length} 项</span></div>
+        <button type="button" className="small" onClick={onCreateRefMod}>+ 制作 RefMod</button>
+        <div className="refmod-list">
+          {refmods.map(asset => {
+            const pick = refmodPicks.find(item => item.absPath === asset.absPath);
+            return <div className="refmod-row" key={asset.absPath}>
+              <div className="section-head"><label className="lora-check"><input type="checkbox" checked={Boolean(pick)} onChange={event => setRefmodPicks(event.target.checked ? [...refmodPicks, { absPath: asset.absPath, strength: 1, copies: 1 }] : refmodPicks.filter(item => item.absPath !== asset.absPath))} /><span title={asset.name}>{asset.name}</span></label>
+                <button type="button" className="icon-button" aria-label={`删除 RefMod ${asset.name}`} onClick={() => onDeleteRefMod(asset.name)}><Trash2 aria-hidden="true" /></button></div>
+              {pick && <div className="fields two">
+                <label className="field"><span className="label">强度</span><input name={`refmodStrength-${asset.name}`} type="number" min={0} max={1} step={0.01} value={pick.strength ?? 1} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= 1) setRefmodPicks(refmodPicks.map(item => item.absPath === asset.absPath ? { ...item, strength: value } : item)); }} /></label>
+                <label className="field"><span className="label">份数</span><input name={`refmodCopies-${asset.name}`} type="number" min={1} max={10} step={1} value={pick.copies ?? 1} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 10) setRefmodPicks(refmodPicks.map(item => item.absPath === asset.absPath ? { ...item, copies: value } : item)); }} /></label>
+              </div>}
+            </div>;
+          })}
+          {!refmods.length && <p className="field-note">尚未制作 RefMod。</p>}
         </div>
       </section>
       <details className="panel-section disclosure">
