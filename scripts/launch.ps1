@@ -31,7 +31,7 @@ function Save-TelaAsset([string]$assetUrl, [string]$destination) {
 }
 
 function Install-TelaEngine {
-    $releaseBase = 'https://github.com/sfumato-ai/tela/releases/download/v0.5.8/'
+    $releaseBase = 'https://github.com/sfumato-ai/tela/releases/download/v0.5.18/'
     $archiveName = 'tela-windows-x86_64.zip'
     $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('los-tela-' + [guid]::NewGuid().ToString('N'))
     $archive = Join-Path $tempDir $archiveName
@@ -39,7 +39,7 @@ function Install-TelaEngine {
     $extracted = Join-Path $tempDir 'extracted'
     try {
         New-Item -Path $tempDir -ItemType Directory -Force | Out-Null
-        Write-Host '正在下载 tela v0.5.8 及 SHA256 校验文件……'
+        Write-Host '正在下载 tela v0.5.18 及 SHA256 校验文件……'
         Save-TelaAsset ($releaseBase + $archiveName) $archive
         Save-TelaAsset ($releaseBase + 'SHA256SUMS.txt') $sums
 
@@ -68,7 +68,7 @@ function Install-TelaEngine {
         if (!(Test-Path -LiteralPath (Join-Path $installDir 'tela.exe') -PathType Leaf)) {
             throw '安装后未找到 bin\tela\tela.exe。'
         }
-        Write-Host 'tela v0.5.8 已完成下载、SHA256 校验和安装。' -ForegroundColor Green
+        Write-Host 'tela v0.5.18 已完成下载、SHA256 校验和安装。' -ForegroundColor Green
     } finally {
         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -100,14 +100,14 @@ try {
 
     if (!(Test-Path -LiteralPath 'bin\tela\tela.exe' -PathType Leaf)) {
         do {
-            $downloadChoice = Read-Host '未检测到推理引擎 bin\tela\tela.exe（不安装将仅以演示模式运行）。是否现在自动从 GitHub 下载 tela v0.5.8 并校验安装？[Y/n]'
+            $downloadChoice = Read-Host '未检测到推理引擎 bin\tela\tela.exe（不安装将仅以演示模式运行）。是否现在自动从 GitHub 下载 tela v0.5.18 并校验安装？[Y/n]'
         } while ($downloadChoice -notmatch '^(?:[YyNn])?$')
         if ($downloadChoice -eq '' -or $downloadChoice -match '^[Yy]$') {
             try {
                 Install-TelaEngine
             } catch {
                 Write-Host "引擎下载或安装失败：$($_.Exception.Message)" -ForegroundColor Yellow
-                Write-Host '可手动下载：https://github.com/sfumato-ai/tela/releases/tag/v0.5.8' -ForegroundColor Yellow
+                Write-Host '可手动下载：https://github.com/sfumato-ai/tela/releases/tag/v0.5.18' -ForegroundColor Yellow
                 do {
                     $mockChoice = Read-Host '是否继续以演示模式启动？[Y/n]'
                 } while ($mockChoice -notmatch '^(?:[YyNn])?$')
@@ -126,7 +126,15 @@ try {
             Write-Host "正在安装 $project 依赖……"
             Invoke-Npm $project @('ci')
         }
-        if (!(Test-Path -LiteralPath $buildEntries[$project] -PathType Leaf)) {
+        $needsBuild = !(Test-Path -LiteralPath $buildEntries[$project] -PathType Leaf)
+        if (!$needsBuild) {
+            $buildTime = (Get-Item -LiteralPath $buildEntries[$project]).LastWriteTimeUtc
+            $newerSource = Get-ChildItem -LiteralPath "$project/src" -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTimeUtc -gt $buildTime } | Select-Object -First 1
+            $pkgNewer = (Test-Path -LiteralPath "$project/package.json") -and ((Get-Item -LiteralPath "$project/package.json").LastWriteTimeUtc -gt $buildTime)
+            if ($newerSource -or $pkgNewer) { $needsBuild = $true }
+        }
+        if ($needsBuild) {
             Write-Host "正在构建 $project……"
             Invoke-Npm $project @('run', 'build')
         }

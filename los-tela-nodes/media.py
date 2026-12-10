@@ -94,6 +94,29 @@ def first_video_frame(path: str) -> Any:
     raise ValueError(f"视频没有可解码的帧：{path}")
 
 
+def extract_video_audio(path: str) -> dict | None:
+    """解码第一条音轨，保留原始声道顺序和采样率。"""
+    import av
+    import numpy as np
+    import torch
+
+    with av.open(path) as container:
+        if not container.streams.audio:
+            return None
+        # fltp 是平面 float32，每行对应一个声道。
+        resampler = av.AudioResampler(format="fltp")
+        chunks = []
+        for frame in container.decode(audio=0):
+            for converted in resampler.resample(frame):
+                chunks.append(converted.to_ndarray())
+                sample_rate = converted.sample_rate
+        if not chunks:
+            return None
+        chunks.extend(frame.to_ndarray() for frame in resampler.resample(None))
+    waveform = torch.from_numpy(np.concatenate(chunks, axis=1)).unsqueeze(0)
+    return {"waveform": waveform, "sample_rate": sample_rate}
+
+
 def pil_from_data_url(data_url: str) -> Any:
     """后端 SSE preview 的 dataURL → PIL.Image。"""
     from PIL import Image

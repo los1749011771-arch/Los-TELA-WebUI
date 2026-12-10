@@ -16,7 +16,6 @@ const INSTALLED = '__telaCanvasRows'
 function setCanvasSurface(widget, tier) {
   const options = widget.options ?? (widget.options = {})
   options.surfaces = {
-    canvas: tier,
     vueNode: 'shown',
     panel: 'shown',
     ...(options.surfaces ?? {}),

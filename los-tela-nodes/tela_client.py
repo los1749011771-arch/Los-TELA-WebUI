@@ -152,7 +152,6 @@ class TelaClient:
         """订阅任务 SSE。空闲时产出 ('__idle__', {})，让调用方有机会响应中断。"""
         events: queue.Queue = queue.Queue()
         stop = threading.Event()
-        holder: dict[str, Any] = {}
 
         def reader() -> None:
             try:
@@ -160,26 +159,27 @@ class TelaClient:
                     self._url(f"/api/jobs/{job_id}/stream"),
                     headers={"Accept": "text/event-stream"}, method="GET",
                 )
-                response = urllib.request.urlopen(request, timeout=None)
-                holder["response"] = response
-                event: str | None = None
-                data: list[str] = []
-                for raw in response:
-                    if stop.is_set():
-                        break
-                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    if not line:
-                        if event and data:
-                            try:
-                                payload = json.loads("\n".join(data))
-                            except json.JSONDecodeError:
-                                payload = {}
-                            events.put((event, payload if isinstance(payload, dict) else {}))
-                        event, data = None, []
-                    elif line.startswith("event:"):
-                        event = line[6:].strip()
-                    elif line.startswith("data:"):
-                        data.append(line[5:].strip())
+                with urllib.request.urlopen(request, timeout=45.0) as response:
+                    event: str | None = None
+                    data: list[str] = []
+                    for raw in response:
+                        if stop.is_set():
+                            break
+                        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                        if not line:
+                            if event and data:
+                                try:
+                                    payload = json.loads("\n".join(data))
+                                except json.JSONDecodeError:
+                                    payload = {}
+                                events.put((event, payload if isinstance(payload, dict) else {}))
+                                if event in ("done", "error"):
+                                    return
+                            event, data = None, []
+                        elif line.startswith("event:"):
+                            event = line[6:].strip()
+                        elif line.startswith("data:"):
+                            data.append(line[5:].strip())
             except Exception as error:  # 连接断开等
                 events.put(("__error__", {"message": f"任务流中断：{error}"}))
             finally:
@@ -203,12 +203,6 @@ class TelaClient:
                     return
         finally:
             stop.set()
-            response = holder.get("response")
-            if response is not None:
-                try:
-                    response.close()
-                except Exception:
-                    pass
 
     def download_output(self, filename: str, destination: str) -> str:
         request = urllib.request.Request(self._url(f"/api/outputs/{filename}"), method="GET")

@@ -28,9 +28,43 @@ WINDOW_PRESETS = ["auto", "single", "balanced", "smooth", "custom"]
 AUTO = "(自动)"
 NONE = "(关闭)"
 DEFAULT = "(默认)"
+UNSELECTED = "(未选择)"
 MAX_SEED = 2_147_483_647
 MAX_SHOTS = 32
 FPS = 24
+
+AUDIO_LABELS = {"生成音频": "generate", "强制音频": "forced", "无声": "none", "指定文件": "path"}
+WINDOW_LABELS = {"自动": "auto", "单窗": "single", "均衡": "balanced", "平滑": "smooth", "自定义": "custom"}
+SWITCH_LABELS = {"默认": "default", "自动": "auto", "开启": "on", "关闭": "off"}
+RETENTION_LABELS = {"完全保留": "fully_preserved", "部分保留": "partially_preserved",
+                    "属性迁移": "attribute_transfer", "弱参考": "weak_reference"}
+
+
+def enum_value(value, labels):
+    """节点显示中文；旧工作流和请求也可以传引擎值。"""
+    if value in (None, DEFAULT, "默认", "default"):
+        return None
+    if value in labels:
+        return labels[value]
+    if value in labels.values():
+        return value
+    raise ValueError(f"未知选项：{value}")
+
+
+def enum_label(value, labels):
+    """把旧工作流的引擎值或中文选项统一为显示名。"""
+    normalized = enum_value(value, labels)
+    if normalized is None:
+        return "默认"
+    return next(label for label, engine in labels.items() if engine == normalized)
+
+
+def audio_selection(mode, path=""):
+    if isinstance(mode, dict):
+        path = mode.get("audio_path", path)
+        mode = mode["audio_mode"]
+    return enum_value(mode, AUDIO_LABELS), (path or "").strip()
+
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
@@ -91,6 +125,7 @@ def resolve_window_preset(
     preset: str, frames: int, custom_frames: int | None = None, custom_overlap: int | None = None,
 ) -> tuple[int | None, int | None]:
     """镜像 web/src/lib/math.ts 的 resolveWindowPreset，返回 (windowFrames, windowOverlap)。"""
+    preset = enum_value(preset, WINDOW_LABELS)
     if preset == "single":
         return frames, 0
     if preset == "balanced":
@@ -104,6 +139,55 @@ def resolve_window_preset(
 
 def _visual_refs(refs: list[dict]) -> bool:
     return any(ref.get("kind") != "audio" for ref in refs)
+
+
+def build_pe_references_block(
+    image_count: int = 0,
+    video_count: int = 0,
+    audio_count: int = 0,
+    task: str = "REF2AV",
+    has_first: bool | None = None,
+    has_last: bool | None = None,
+    seconds: float = 5.0,
+) -> str:
+    mode = "FL2AV" if task == "FL2VA" else task
+    if mode in ("FL2AV", "I2AV", "T2AV"):
+        first = (image_count >= 1) if has_first is None else bool(has_first)
+        last = (image_count >= 2) if has_last is None else bool(has_last)
+        if mode == "T2AV" or (not first and not last):
+            return "Rewrite request:\ntask: T2AV\n"
+        if mode == "I2AV" or (first and not last):
+            return (
+                "<|image><|image|><image|>"
+                "Ordered MiniMax-H3 references:\n"
+                "Picture 1: supplied as image 1 above; exact first frame at 0.00 seconds.\n\n"
+                "Rewrite request:\ntask: I2AV\n"
+            )
+        if last and not first:
+            return (
+                "<|image><|image|><image|>"
+                "Ordered MiniMax-H3 references:\n"
+                f"Picture 1: supplied as image 1 above; exact final frame at {float(seconds):.2f} seconds.\n\n"
+                "Rewrite request:\ntask: L2AV\n"
+            )
+        return (
+            "<|image><|image|><image|><|image><|image|><image|>"
+            "Ordered MiniMax-H3 references:\n"
+            "Picture 1: supplied as image 1 above; exact first frame at 0.00 seconds.\n"
+            f"Picture 2: supplied as image 2 above; exact final frame at {float(seconds):.2f} seconds.\n\n"
+            "Rewrite request:\ntask: FL2AV\n"
+        )
+
+    img_tokens = "<|image><|image|><image|>" * max(0, int(image_count))
+    lines = []
+    for i in range(1, max(0, int(image_count)) + 1):
+        lines.append(f"<Picture {i}>: supplied as image {i} above.")
+    for i in range(1, max(0, int(video_count)) + 1):
+        lines.append(f"<Video {i}>: supplied as video {i} above.")
+    for i in range(1, max(0, int(audio_count)) + 1):
+        lines.append(f"<Audio {i}>: supplied as audio {i} above.")
+    ref_section = "Ordered MiniMax-H3 references:\n" + "\n".join(lines) + "\n\n" if lines else ""
+    return f"{img_tokens}{ref_section}Rewrite request:\ntask: {mode}\n"
 
 
 def build_shot(
@@ -245,12 +329,26 @@ def build_render_request(values: dict) -> dict:
         request["canvas"] = canvas
     if mask:
         request["mask"] = mask
-    for key in ("denoise", "diffDiffusion", "facefix"):
+    for key in ("denoise", "facefix"):
         if inpaint.get(key) is not None:
             request[key] = inpaint[key]
 
+    diffusion = enum_value(inpaint.get("diffDiffusion"), SWITCH_LABELS)
+    if diffusion is not None:
+        request["diffDiffusion"] = diffusion
+
     model = values.get("model") or {}
-    for key in ("checkpoint", "textEncoder", "videoVae", "audioVae", "imageVae", "quant", "spark", "stepCache", "vramBudget"):
+    spark = enum_value(model.get("spark"), SWITCH_LABELS)
+    if spark is not None:
+        request["spark"] = spark
+    decoder_quant = model.get("vaeVideoDecQuant", "auto")
+    if decoder_quant not in ("auto", "int8", "int8:bf16"):
+        raise ValueError(f"sm_120 不支持视频 VAE 解码量化：{decoder_quant}")
+    if decoder_quant != "auto":
+        request["vaeVideoDecQuant"] = decoder_quant
+    if model.get("quant") and model["quant"].removeprefix("dit=") not in QUANTS:
+        raise ValueError(f"sm_120 不支持量化：{model['quant']}")
+    for key in ("checkpoint", "textEncoder", "videoVae", "audioVae", "imageVae", "quant", "stepCache", "vramBudget"):
         if model.get(key):
             request[key] = model[key]
 
@@ -277,8 +375,7 @@ def build_render_request(values: dict) -> dict:
     if values.get("pixFmt") and values["pixFmt"] != DEFAULT:
         request["pixFmt"] = values["pixFmt"]
 
-    audio_mode = values.get("audioMode", "none")
-    audio_path = (values.get("audioPath") or "").strip()
+    audio_mode, audio_path = audio_selection(values.get("audioMode", "none"), values.get("audioPath"))
     if audio_mode == "path":
         if not audio_path:
             raise ValueError("音频模式选了“指定文件”，但没有填路径")
@@ -316,7 +413,8 @@ def build_refmod_payload(
         payload["concept"] = concept
     if description:
         payload["description"] = description
-    if retention and retention != DEFAULT:
+    retention = enum_value(retention, RETENTION_LABELS)
+    if retention:
         payload["retention"] = retention
     if size:
         payload["size"] = size

@@ -4,12 +4,31 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/install-comfyui-nodes.ps1 -ComfyUIRoot 'D:\ComfyUI\ComfyUI'
 #   powershell -ExecutionPolicy Bypass -File scripts/install-comfyui-nodes.ps1 -Remove
 param(
-    [string]$ComfyUIRoot = 'E:\ComfyUI-aki-v3\ComfyUI',
+    [string]$ComfyUIRoot = '',
     [string]$Name = 'los-tela-nodes',
     [switch]$Remove
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($ComfyUIRoot)) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = '请选择 ComfyUI 根目录（包含 main.py 的文件夹，或整合包外层目录）'
+    try {
+        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK -or [string]::IsNullOrWhiteSpace($dialog.SelectedPath)) {
+            throw '已取消选择。也可以通过 -ComfyUIRoot 参数指定 ComfyUI 根目录。'
+        }
+        $ComfyUIRoot = $dialog.SelectedPath
+    } finally {
+        $dialog.Dispose()
+    }
+}
+
+if (-not (Test-Path (Join-Path $ComfyUIRoot 'main.py')) -and (Test-Path (Join-Path $ComfyUIRoot 'ComfyUI\main.py'))) {
+    $ComfyUIRoot = Join-Path $ComfyUIRoot 'ComfyUI'
+}
+
 $packageDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'los-tela-nodes'
 $customNodes = Join-Path $ComfyUIRoot 'custom_nodes'
 $target = Join-Path $customNodes $Name

@@ -29,11 +29,12 @@ TelaInpaint = io.Custom("TELA_INPAINT")
 AUTO = tela.AUTO
 NONE = tela.NONE
 DEFAULT = tela.DEFAULT
+UNSELECTED = tela.UNSELECTED
 SCHEMA_TTL = 10.0
 
 MAX_REF_IMAGES = 10
-MAX_REF_VIDEOS = 4
-MAX_REF_AUDIOS = 4
+MAX_REF_VIDEOS = 6
+MAX_REF_AUDIOS = 6
 
 
 # ---------------------------------------------------------------- 下拉列表（schema 期拉取后端）
@@ -81,10 +82,19 @@ def _asset_options(models: dict | None, category: str) -> list[str]:
     return [AUTO, *_asset_labels(models or {}, category)]
 
 
-def _resolve_asset(client: TelaClient, category: str, label: str) -> str | None:
+def _default_asset_label(models: dict | None, category: str, group: str, field: str) -> str:
+    abs_path = ((models or {}).get("defaults") or {}).get(group, {}).get(field)
+    if abs_path:
+        for label, path in _asset_labels(models or {}, category).items():
+            if path == abs_path:
+                return label
+    return AUTO
+
+
+def _resolve_asset(models: dict, category: str, label: str) -> str | None:
     if not label or label == AUTO:
         return None
-    labels = _asset_labels(client.models(), category)
+    labels = _asset_labels(models, category)
     if label not in labels:
         raise ValueError(f"后端模型列表里没有“{label}”，请刷新节点定义或检查后端模型目录")
     return labels[label]
@@ -92,25 +102,20 @@ def _resolve_asset(client: TelaClient, category: str, label: str) -> str | None:
 
 # ---------------------------------------------------------------- 媒体上传
 
-def _upload(client: TelaClient, path: str, leftovers: list[str]) -> str:
-    """上传后返回后端侧的绝对路径（ASCII 安全），并登记临时文件待清理。"""
+def _upload_media(client, value, saver, leftovers, extension=".png"):
+    path = media.temp_path(extension)
     leftovers.append(path)
+    saver(value, path)
     return client.upload(path)["absPath"]
 
 
-def _upload_tensor(client: TelaClient, tensor: Any, saver, leftovers: list[str]) -> str:
-    path = media.temp_path(".png")
-    saver(tensor, path)
-    return _upload(client, path, leftovers)
-
-
-def _upload_path(client: TelaClient, path: str, leftovers: list[str]) -> str:
+def _upload_path(client: TelaClient, path: str) -> str:
     path = path.strip().strip('"')
     if not os.path.isabs(path):
         raise ValueError(f"参考素材必须是绝对路径：{path}")
     if not os.path.isfile(path):
         raise ValueError(f"参考素材不存在：{path}")
-    return _upload(client, path, leftovers)
+    return client.upload(path)["absPath"]
 
 
 def _cleanup(leftovers: list[str]) -> None:
@@ -173,65 +178,54 @@ class TelaWebUIModels(io.ComfyNode):
             category=CATEGORY,
             description="选择底模/文本编码器/VAE 与量化、Spark、步间缓存、显存预算、分窗预设。留“(自动)”则用后端默认。",
             inputs=[
-                io.Combo.Input("checkpoint", options=_asset_options(models, "checkpoints"), default=AUTO),
-                io.Combo.Input("text_encoder", options=_asset_options(models, "textEncoders"), default=AUTO),
-                io.Combo.Input("video_vae", options=_asset_options(models, "videoVaes"), default=AUTO),
-                io.Combo.Input("audio_vae", options=_asset_options(models, "audioVaes"), default=AUTO),
-                io.Combo.Input("image_vae", options=[AUTO, NONE, *_asset_options(models, "imageVaes")[1:]], default=AUTO),
-                io.Combo.Input("quant", options=tela.QUANTS, default="auto",
+                io.Combo.Input("checkpoint", display_name="底模", options=_asset_options(models, "checkpoints"), default=_default_asset_label(models, "checkpoints", "video", "checkpoint")),
+                io.Combo.Input("text_encoder", display_name="文本编码器", options=_asset_options(models, "textEncoders"), default=_default_asset_label(models, "textEncoders", "video", "textEncoder")),
+                io.Combo.Input("video_vae", display_name="视频 VAE", advanced=True, options=_asset_options(models, "videoVaes"), default=_default_asset_label(models, "videoVaes", "video", "videoVae")),
+                io.Combo.Input("audio_vae", display_name="音频 VAE", advanced=True, options=_asset_options(models, "audioVaes"), default=_default_asset_label(models, "audioVaes", "video", "audioVae")),
+                io.Combo.Input("image_vae", display_name="图像 VAE", advanced=True, options=[AUTO, NONE, *_asset_options(models, "imageVaes")[1:]], default=_default_asset_label(models, "imageVaes", "image", "imageVae")),
+                io.Combo.Input("quant", display_name="底模量化", options=tela.QUANTS, default="int8",
                               tooltip="RTX 50 / sm_120 禁止 w4a4 与 vae-video-dec=int4，已在选项里剔除"),
-                io.Combo.Input("spark", options=[DEFAULT, "on", "off"], default=DEFAULT),
-                io.Combo.Input("step_cache", options=[DEFAULT, *tela.STEP_CACHES], default=DEFAULT),
-                io.Combo.Input("vram_budget", options=[DEFAULT, *tela.VRAM_BUDGETS], default=DEFAULT),
+                io.Combo.Input("spark", display_name="Spark 加速", advanced=True, options=list(tela.SWITCH_LABELS), default="开启"),
+                io.Combo.Input("step_cache", display_name="步间缓存", options=[DEFAULT, *tela.STEP_CACHES], default="tea"),
+                io.Combo.Input("vram_budget", display_name="显存预算", options=[DEFAULT, *tela.VRAM_BUDGETS], default="16gb"),
                 io.DynamicCombo.Input(
-                    "window_preset",
-                    tooltip="分窗预设：auto 交给引擎；single 强制单窗；balanced / smooth 按帧数自动切窗；"
-                            "custom 才需要自己填窗口帧数和重叠",
+                    "window_preset", display_name="分窗预设",
+                    tooltip="自动使用引擎默认值；均衡和平滑会按帧数切窗；"
+                            "自定义时可设置窗口帧数和重叠",
                     options=[
-                        io.DynamicCombo.Option(preset, [
-                            io.Int.Input("window_frames", default=124, min=0, max=4096, step=1,
+                        io.DynamicCombo.Option(tela.enum_label(preset, tela.WINDOW_LABELS), [
+                            io.Int.Input("window_frames", display_name="窗口帧数", default=124, min=0, max=4096, step=1,
                                          tooltip="每个窗口的帧数，0 表示交给引擎"),
-                            io.Int.Input("window_overlap", default=17, min=0, max=512, step=1,
+                            io.Int.Input("window_overlap", display_name="重叠帧数", default=17, min=0, max=512, step=1,
                                          tooltip="相邻窗口的重叠帧数"),
                         ] if preset == "custom" else [])
                         for preset in tela.WINDOW_PRESETS
                     ],
                 ),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
+                io.Combo.Input("vae_video_dec_quant", display_name="视频VAE解码量化", advanced=True, options=["auto", "int8", "int8:bf16"], default="int8",
+                               tooltip="降低视频VAE解码显存占用；RTX 50 / sm_120 禁用 int4"),
             ],
             outputs=[TelaModel.Output(display_name="模型")],
         )
 
     @classmethod
-    def execute(cls, server_url, checkpoint, text_encoder, video_vae, audio_vae, image_vae,
-                quant, spark, step_cache, vram_budget, window_preset):
-        client = TelaClient(server_url)
-        model: dict[str, Any] = {}
-        for key, category, label in (
-            ("checkpoint", "checkpoints", checkpoint),
-            ("textEncoder", "textEncoders", text_encoder),
-            ("videoVae", "videoVaes", video_vae),
-            ("audioVae", "audioVaes", audio_vae),
-        ):
-            path = _resolve_asset(client, category, label)
-            if path:
-                model[key] = path
-        if image_vae == NONE:
-            model["imageVae"] = "off"
-        else:
-            path = _resolve_asset(client, "imageVaes", image_vae)
-            if path:
-                model["imageVae"] = path
+    def execute(cls, checkpoint, text_encoder, video_vae, audio_vae, image_vae,
+                quant, spark, step_cache, vram_budget, window_preset, vae_video_dec_quant="auto"):
+        model = {"checkpointLabel": checkpoint, "textEncoderLabel": text_encoder,
+                 "videoVaeLabel": video_vae, "audioVaeLabel": audio_vae, "imageVaeLabel": image_vae}
+        if vae_video_dec_quant != "auto":
+            model["vaeVideoDecQuant"] = vae_video_dec_quant
         if quant != "auto":
             model["quant"] = quant
-        if spark != DEFAULT:
+        spark = tela.enum_value(spark, tela.SWITCH_LABELS)
+        if spark is not None:
             model["spark"] = spark
         if step_cache != DEFAULT:
             model["stepCache"] = step_cache
         if vram_budget != DEFAULT:
             model["vramBudget"] = vram_budget
         # DynamicCombo 传入的是字典：选中项在 window_preset 键下，选中项自带的控件按自己的 id 平铺。
-        preset = window_preset["window_preset"]
+        preset = tela.enum_value(window_preset["window_preset"], tela.WINDOW_LABELS)
         model["windowPreset"] = preset
         if preset == "custom":
             frames = window_preset.get("window_frames")
@@ -252,40 +246,35 @@ class TelaWebUILoraStack(io.ComfyNode):
                         "没选文件或关掉开关的行会被跳过；一个 LoRA 都没有时后端显式传 --lora none。",
             inputs=[
                 _DynamicGroup.Input(
-                    "loras",
+                    "loras", display_name="LoRA 列表",
                     template=[
-                        io.Combo.Input("lora", options=_asset_options(models, "loras"), default=AUTO,
-                                       tooltip="后端模型目录里白名单内的 H3 LoRA；留“(自动)”表示这一行不挂 LoRA"),
-                        io.Float.Input("strength", default=1.0, min=-2.0, max=2.0, step=0.05,
+                        io.Combo.Input("lora", display_name="LoRA 文件", options=[UNSELECTED, *_asset_labels(models or {}, "loras")], default=UNSELECTED,
+                                       tooltip="后端模型目录里白名单内的 H3 LoRA；留“(未选择)”表示这一行不挂 LoRA"),
+                        io.Float.Input("strength", display_name="强度", default=1.0, min=-2.0, max=2.0, step=0.05,
                                        tooltip="LoRA 强度，0 等于不生效"),
-                        io.Combo.Input("mode", options=[DEFAULT, *tela.LORA_MODES], default=DEFAULT,
+                        io.Combo.Input("mode", display_name="模式", options=[DEFAULT, *tela.LORA_MODES], default="fold",
                                        tooltip="fold / branch / ref，留“(默认)”由引擎决定"),
-                        io.Boolean.Input("enabled", default=True, label_on="启用", label_off="跳过",
+                        io.Boolean.Input("enabled", display_name="启用该行", default=True, label_on="启用", label_off="跳过",
                                          tooltip="关掉这一行就跳过它，不改文件也不改强度"),
                     ],
                     min=1, max=20, group_name="LoRA",
                     tooltip="每行一个 LoRA，顺序即传给 tela 的 --lora 顺序",
                 ),
-                io.Boolean.Input("toggle_all", default=True, label_on="全部启用", label_off="全部跳过",
+                io.Boolean.Input("toggle_all", display_name="启用全部", default=True, label_on="全部启用", label_off="全部跳过",
                                  tooltip="关闭后所有行都不生效"),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
             ],
             outputs=[TelaLoras.Output(display_name="LoRA 列表")],
         )
 
     @classmethod
-    def execute(cls, server_url, toggle_all=True, loras=None):
-        client = TelaClient(server_url)
-        labels = _asset_labels(client.models(), "loras")
+    def execute(cls, toggle_all=True, loras=None):
         stack: list[dict[str, Any]] = []
         for row in loras or []:
             label = row.get("lora")
-            if not toggle_all or not row.get("enabled", True) or not label or label == AUTO:
+            if not toggle_all or not row.get("enabled", True) or label in (None, "", AUTO, UNSELECTED):
                 continue
-            if label not in labels:
-                raise ValueError(f"后端模型列表里没有“{label}”，请刷新节点定义或检查后端模型目录")
             entry: dict[str, Any] = {
-                "absPath": labels[label],
+                "label": label,
                 "strength": float(row["strength"] if row.get("strength") is not None else 1.0),
             }
             mode = row.get("mode")
@@ -307,40 +296,35 @@ class TelaWebUIRefModLoader(io.ComfyNode):
                         "行顺序就是提示词里的 <Picture N> 序号；没选名称或关掉开关的行会被跳过。",
             inputs=[
                 _DynamicGroup.Input(
-                    "refmods",
+                    "refmods", display_name="RefMod 列表",
                     template=[
-                        io.Combo.Input("refmod", options=[AUTO, *names], default=AUTO,
-                                       tooltip="后端 data/refmods 里已有的 RefMod；留“(自动)”表示这一行不用"),
-                        io.Float.Input("strength", default=1.0, min=0.0, max=1.0, step=0.05,
+                        io.Combo.Input("refmod", display_name="RefMod 名称", options=[UNSELECTED, *names], default=UNSELECTED,
+                                       tooltip="后端 data/refmods 里已有的 RefMod；留“(未选择)”表示这一行不用"),
+                        io.Float.Input("strength", display_name="强度", default=1.0, min=0.0, max=1.0, step=0.05,
                                        tooltip="潜变量强度（0–1），越低越弱"),
-                        io.Int.Input("copies", default=1, min=1, max=10, step=1,
+                        io.Int.Input("copies", display_name="份数", default=1, min=1, max=10, step=1,
                                      tooltip="份数（1–10）：同一个 RefMod 注入几份，不是“对应第几张参考图”"),
-                        io.Boolean.Input("enabled", default=True, label_on="启用", label_off="跳过",
+                        io.Boolean.Input("enabled", display_name="启用该行", default=True, label_on="启用", label_off="跳过",
                                          tooltip="关掉这一行就跳过它，不改名称也不改强度"),
                     ],
                     min=1, max=20, group_name="RefMod",
                     tooltip="每行一个 RefMod，顺序即传给 tela 的 --refmod 顺序",
                 ),
-                io.Boolean.Input("toggle_all", default=True, label_on="全部启用", label_off="全部跳过",
+                io.Boolean.Input("toggle_all", display_name="启用全部", default=True, label_on="全部启用", label_off="全部跳过",
                                  tooltip="关闭后所有行都不生效"),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
             ],
             outputs=[TelaRefMods.Output(display_name="RefMod 列表")],
         )
 
     @classmethod
-    def execute(cls, server_url, toggle_all=True, refmods=None):
-        client = TelaClient(server_url)
-        paths = {refmod.get("name"): refmod["absPath"] for refmod in client.list_refmods()}
+    def execute(cls, toggle_all=True, refmods=None):
         stack: list[dict[str, Any]] = []
         for row in refmods or []:
             name = row.get("refmod")
-            if not toggle_all or not row.get("enabled", True) or not name or name == AUTO:
+            if not toggle_all or not row.get("enabled", True) or name in (None, "", AUTO, UNSELECTED):
                 continue
-            if name not in paths:
-                raise ValueError(f"后端没有名为“{name}”的 RefMod，请刷新节点定义")
             stack.append({
-                "absPath": paths[name],
+                "name": name,
                 "strength": float(row["strength"] if row.get("strength") is not None else 1.0),
                 "copies": int(row["copies"] if row.get("copies") is not None else 1),
             })
@@ -356,16 +340,16 @@ class TelaWebUIRefModBuilder(io.ComfyNode):
             category=CATEGORY,
             description="用一批参考图（IMAGE 的 batch）制作可复用的角色/概念潜变量包，存到后端 data/refmods。",
             inputs=[
-                io.String.Input("name", default="character", tooltip="只允许字母、数字、下划线、连字符（1–64 位）"),
-                io.Image.Input("images", tooltip="batch 里的每张图都会作为一条 --ref"),
-                io.String.Input("concept", default=""),
-                io.String.Input("description", default="", tooltip="只能用可打印 ASCII（tela 命令行按 ANSI 读参数）"),
-                io.Combo.Input("retention", options=[DEFAULT, *tela.RETENTIONS], default=DEFAULT),
-                io.String.Input("size", default="", tooltip="可选，WxH 或 Xmp，例如 1mp"),
-                io.Combo.Input("dtype", options=[DEFAULT, "f32", "f16", "bf16"], default=DEFAULT),
-                io.Boolean.Input("overwrite", default=False, label_on="覆盖同名", label_off="同名报错"),
-                io.Mask.Input("mask", optional=True),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
+                io.String.Input("name", display_name="名称", default="character", tooltip="只允许字母、数字、下划线、连字符（1–64 位）"),
+                io.Image.Input("images", display_name="参考图像", tooltip="batch 里的每张图都会作为一条 --ref"),
+                io.String.Input("concept", display_name="概念(仅英文ASCII)", default=""),
+                io.String.Input("description", display_name="描述(仅英文ASCII)", default="", tooltip="只能用可打印 ASCII（tela 命令行按 ANSI 读参数）"),
+                io.Combo.Input("retention", display_name="保留方式", options=["默认", *tela.RETENTION_LABELS], default="默认"),
+                io.String.Input("size", display_name="尺寸", default="", tooltip="可选，WxH 或 Xmp，例如 1mp"),
+                io.Combo.Input("dtype", display_name="数据类型", options=[DEFAULT, "f32", "f16", "bf16"], default=DEFAULT),
+                io.Boolean.Input("overwrite", display_name="覆盖同名文件", default=False, label_on="覆盖同名", label_off="同名报错"),
+                io.Mask.Input("mask", display_name="遮罩(图像)", optional=True),
+                io.String.Input("server_url", display_name="后端地址", advanced=True, default=DEFAULT_BASE_URL),
             ],
             outputs=[
                 TelaRefMods.Output(display_name="RefMod 列表"),
@@ -379,12 +363,12 @@ class TelaWebUIRefModBuilder(io.ComfyNode):
         leftovers: list[str] = []
         try:
             refs = [
-                {"absPath": _upload_tensor(client, images[index], media.save_image_tensor, leftovers)}
+                {"absPath": _upload_media(client, images[index], media.save_image_tensor, leftovers)}
                 for index in range(images.shape[0])
             ]
             mask_path = None
             if mask is not None:
-                mask_path = _upload_tensor(client, mask, media.save_mask_tensor, leftovers)
+                mask_path = _upload_media(client, mask, media.save_mask_tensor, leftovers)
             payload = tela.build_refmod_payload(
                 name, refs, concept=concept, description=description,
                 retention=retention, size=size, dtype=dtype, mask=mask_path,
@@ -393,6 +377,50 @@ class TelaWebUIRefModBuilder(io.ComfyNode):
         finally:
             _cleanup(leftovers)
         return io.NodeOutput([{"absPath": refmod["absPath"], "strength": 1.0, "copies": 1}], refmod["absPath"])
+
+
+class TelaWebUIPeRefs(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="TelaWebUIPeRefs",
+            display_name="Tela PE 参考块",
+            category=CATEGORY,
+            description="按实际启用的参考图/视频/音频或首尾帧自动生成 Gemma4 PE 参考占位符与编号说明，直接连进 PE template 的 values.e。",
+            inputs=[
+                io.Combo.Input("task", display_name="任务类型", options=["REF2AV", "FL2AV", "I2AV", "T2AV"], default="REF2AV"),
+                io.Float.Input("seconds", display_name="时长(秒)", default=5.0, min=0.25, max=30.0, step=0.25,
+                               tooltip="仅 FL2AV/L2AV 用于标注尾帧时间点（exact final frame at Xs）"),
+                io.Autogrow.Input("ref_images", display_name="参考图像", optional=True,
+                                  template=io.Autogrow.TemplatePrefix(
+                                      input=io.Image.Input("ref_image", display_name="参考图像"),
+                                      prefix="ref_image_", min=0, max=MAX_REF_IMAGES)),
+                io.Autogrow.Input("ref_videos", display_name="参考视频", optional=True,
+                                  template=io.Autogrow.TemplatePrefix(
+                                      input=io.AnyType.Input("ref_video", display_name="参考视频"),
+                                      prefix="ref_video_", min=0, max=MAX_REF_VIDEOS)),
+                io.Autogrow.Input("ref_audios", display_name="参考音频", optional=True,
+                                  template=io.Autogrow.TemplatePrefix(
+                                      input=io.AnyType.Input("ref_audio", display_name="参考音频"),
+                                      prefix="ref_audio_", min=0, max=MAX_REF_AUDIOS)),
+                io.Image.Input("first_frame", display_name="首帧", optional=True, tooltip="仅 FL2AV / I2AV"),
+                io.Image.Input("last_frame", display_name="尾帧", optional=True, tooltip="仅 FL2AV"),
+            ],
+            outputs=[io.String.Output(display_name="参考块文本")],
+        )
+
+    @classmethod
+    def execute(cls, task="REF2AV", seconds=5.0, ref_images=None, ref_videos=None, ref_audios=None,
+                first_frame=None, last_frame=None):
+        image_count = sum(len(_image_batch(tensor)) for tensor in _slot_values(ref_images))
+        video_count = len(_slot_values(ref_videos))
+        audio_count = len(_slot_values(ref_audios))
+        has_first = first_frame is not None if (first_frame is not None or last_frame is not None) else None
+        has_last = last_frame is not None if (first_frame is not None or last_frame is not None) else None
+        return io.NodeOutput(tela.build_pe_references_block(
+            image_count, video_count, audio_count, task=task,
+            has_first=has_first, has_last=has_last, seconds=seconds,
+        ))
 
 
 class TelaWebUIShot(io.ComfyNode):
@@ -407,12 +435,13 @@ class TelaWebUIShot(io.ComfyNode):
             inputs=[
                 _DynamicGroup.Input(
                     "shots",
+                    display_name="分镜",
                     template=[
-                        io.String.Input("prompt", multiline=True, default="",
+                        io.String.Input("prompt", display_name="提示词", multiline=True, default="",
                                         tooltip="这一镜的画面、动作和声音"),
-                        io.Float.Input("seconds", default=5.0, min=0.25, max=30.0, step=0.25,
+                        io.Float.Input("seconds", display_name="时长(秒)", default=5.0, min=0.25, max=30.0, step=0.25,
                                        tooltip="按 24 FPS 换算并对齐到 17k+5 帧"),
-                        io.Boolean.Input("chain", default=True, label_on="衔接上一镜", label_off="独立镜头",
+                        io.Boolean.Input("chain", display_name="衔接上一镜", default=True, label_on="衔接上一镜", label_off="独立镜头",
                                          tooltip="衔接上一镜时不再重复传图片/视频参考；镜头 1 没有上一镜，衔接会被强制关闭"),
                     ],
                     min=1, max=20, group_name="镜头",
@@ -446,35 +475,87 @@ class TelaWebUIInpaint(io.ComfyNode):
             category=CATEGORY,
             description="底图 + 遮罩（白=重绘 / 黑=保留 / 灰=羽化）。tela 读 RGB 亮度、忽略 alpha。",
             inputs=[
-                io.Image.Input("canvas"),
-                io.Mask.Input("mask"),
-                io.Float.Input("denoise", default=1.0, min=0.0, max=1.0, step=0.01),
-                io.Boolean.Input("invert", default=False, label_on="反转遮罩", label_off="保持遮罩"),
-                io.Int.Input("grow", default=0, min=0, max=512, step=1),
-                io.Int.Input("feather", default=0, min=0, max=512, step=1),
-                io.Combo.Input("diff_diffusion", options=tela.DIFFUSION_MODES, default="auto"),
-                io.Boolean.Input("facefix", default=False, label_on="开启修脸", label_off="关闭修脸"),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
+                io.Image.Input("canvas", display_name="底图(图像)", optional=True),
+                io.Video.Input("canvas_video", display_name="底图(视频)", optional=True),
+                io.Mask.Input("mask", display_name="遮罩(图像)", optional=True),
+                io.Video.Input("mask_video", display_name="遮罩(视频)", optional=True),
+                io.Float.Input("denoise", display_name="重绘强度", default=1.0, min=0.0, max=1.0, step=0.01),
+                io.Boolean.Input("invert", display_name="反转遮罩", default=False, label_on="反转遮罩", label_off="保持遮罩"),
+                io.Int.Input("grow", display_name="遮罩扩张", default=0, min=0, max=512, step=1),
+                io.Int.Input("feather", display_name="遮罩羽化", default=0, min=0, max=512, step=1),
+                io.Combo.Input("diff_diffusion", display_name="差异扩散", options=list(tela.SWITCH_LABELS), default="自动"),
+                io.Boolean.Input("facefix", display_name="修脸", default=False, label_on="开启修脸", label_off="关闭修脸"),
             ],
             outputs=[TelaInpaint.Output(display_name="局部重绘")],
         )
 
     @classmethod
-    def execute(cls, canvas, mask, denoise, invert, grow, feather, diff_diffusion, facefix, server_url):
-        client = TelaClient(server_url)
-        leftovers: list[str] = []
-        try:
-            canvas_path = _upload_tensor(client, canvas, media.save_image_tensor, leftovers)
-            mask_path = _upload_tensor(client, mask, media.save_mask_tensor, leftovers)
-        finally:
-            _cleanup(leftovers)
+    def execute(cls, denoise, invert, grow, feather, diff_diffusion, facefix,
+                canvas=None, canvas_video=None, mask=None, mask_video=None):
+        if (canvas is None) == (canvas_video is None):
+            raise ValueError("请选择一个图像或视频作为底图")
+        if mask is not None and mask_video is not None:
+            raise ValueError("图像遮罩和视频遮罩只能选择一个")
+        if facefix and mask is None and mask_video is None:
+            raise ValueError("修脸需要遮罩")
         return io.NodeOutput({
-            "canvas": canvas_path,
-            "mask": {"absPath": mask_path, "invert": bool(invert), "grow": int(grow), "feather": int(feather)},
-            "denoise": float(denoise),
-            "diffDiffusion": diff_diffusion,
-            "facefix": bool(facefix),
+            "canvas": canvas, "canvas_video": canvas_video, "mask": mask, "mask_video": mask_video,
+            "invert": invert, "grow": grow, "feather": feather, "denoise": denoise,
+            "diffDiffusion": diff_diffusion, "facefix": facefix,
         })
+
+
+def _upload_inpaint(client, raw, leftovers):
+    result = {key: raw[key] for key in ("denoise", "diffDiffusion", "facefix")}
+    for field, saver, extension in (
+        ("canvas", media.save_image_tensor, ".png"), ("canvas_video", media.save_video, ".mp4"),
+        ("mask", media.save_mask_tensor, ".png"), ("mask_video", media.save_video, ".mp4"),
+    ):
+        if raw.get(field) is None:
+            continue
+        path = _upload_media(client, raw[field], saver, leftovers, extension)
+        if field.startswith("canvas"):
+            result["canvas"] = path
+        else:
+            result["mask"] = {"absPath": path, **{key: raw[key] for key in ("invert", "grow", "feather")}}
+    return result
+
+
+def _resolve_models(client, model, loras):
+    model = dict(model or {})
+    loras = [dict(row) for row in loras or []]
+    catalog = None
+
+    def resolve(category, label):
+        nonlocal catalog
+        if catalog is None:
+            catalog = client.models()
+        return _resolve_asset(catalog, category, label)
+
+    for key, category in (("checkpoint", "checkpoints"), ("textEncoder", "textEncoders"),
+                          ("videoVae", "videoVaes"), ("audioVae", "audioVaes"), ("imageVae", "imageVaes")):
+        label = model.pop(key + "Label", None)
+        if key == "imageVae" and label == NONE:
+            model[key] = "off"
+        elif label and label != AUTO:
+            model[key] = resolve(category, label)
+    for row in loras:
+        if "label" in row:
+            row["absPath"] = resolve("loras", row.pop("label"))
+    return model, loras
+
+
+def _resolve_refmods(client, rows):
+    result = [dict(row) for row in rows or []]
+    pending = [row for row in result if row.get("name") and not row.get("absPath")]
+    if pending:
+        paths = {item["name"]: item["absPath"] for item in client.list_refmods()}
+        for row in pending:
+            name = row.pop("name")
+            if name not in paths:
+                raise ValueError(f"后端没有名为“{name}”的 RefMod，请刷新节点定义")
+            row["absPath"] = paths[name]
+    return result
 
 
 class TelaWebUIRender(io.ComfyNode):
@@ -486,86 +567,94 @@ class TelaWebUIRender(io.ComfyNode):
             category=CATEGORY,
             description="提交渲染到 Tela WebUI 后端（/api/jobs），订阅 SSE 进度并取回成片。任务在后端串行执行。",
             inputs=[
-                io.Combo.Input("mode", options=tela.MODES, default="Ref2VA"),
-                io.String.Input("prompt", multiline=True, default=""),
-                io.String.Input("negative_prompt", multiline=True, default=""),
-                io.Int.Input("width", default=1280, min=32, max=8192, step=32,
+                io.Combo.Input("mode", display_name="模式", options=tela.MODES, default="Ref2VA"),
+                io.String.Input("prompt", display_name="提示词", multiline=True, default=""),
+                io.String.Input("negative_prompt", display_name="负面提示词", multiline=True, default=""),
+                io.Int.Input("width", display_name="宽度", default=1280, min=32, max=8192, step=32,
                              tooltip="右键“转换为输入”后可接分辨率选择器；会就近吸附到 32 的倍数"),
-                io.Int.Input("height", default=704, min=32, max=8192, step=32,
+                io.Int.Input("height", display_name="高度", default=704, min=32, max=8192, step=32,
                              tooltip="右键“转换为输入”后可接分辨率选择器；会就近吸附到 32 的倍数"),
-                io.Float.Input("seconds", default=5.0, min=0.25, max=30.0, step=0.25,
+                io.Float.Input("seconds", display_name="时长(秒)", default=5.0, min=0.25, max=30.0, step=0.25,
                                tooltip="单镜头时长：按 24 FPS 换算并对齐到 17k+5 帧；H3-Image 固定 1 帧。"
                                        "接了 Tela 镜头（多镜头）时这一项不决定成片长度，每镜时长在镜头节点里填"),
-                io.Combo.Input("sampler", options=[DEFAULT, *tela.SAMPLERS], default=DEFAULT),
-                io.Int.Input("steps", default=8, min=0, max=200, step=1, tooltip="0 表示不传，由引擎默认"),
-                io.Float.Input("cfg", default=1.0, min=0.0, max=30.0, step=0.1, tooltip="0 表示不传，由引擎默认"),
-                io.Int.Input("seed", default=-1, min=-1, max=tela.MAX_SEED, step=1, control_after_generate=True,
+                io.Combo.Input("sampler", display_name="采样器", advanced=True, options=[DEFAULT, *tela.SAMPLERS], default="lcm"),
+                io.Int.Input("steps", display_name="采样步数", default=8, min=0, max=200, step=1, tooltip="0 表示不传，由引擎默认"),
+                io.Float.Input("cfg", display_name="引导强度", default=1.0, min=0.0, max=30.0, step=0.1, tooltip="0 表示不传，由引擎默认"),
+                io.Int.Input("seed", display_name="随机种子", default=-1, min=-1, max=tela.MAX_SEED, step=1, control_after_generate=True,
                              tooltip="-1 为随机"),
-                io.Int.Input("crf", default=18, min=0, max=51, step=1),
-                io.Combo.Input("pix_fmt", options=[DEFAULT, *tela.PIX_FMTS], default=DEFAULT),
-                io.Combo.Input("audio_mode", options=tela.AUDIO_MODES, default="generate",
-                               tooltip="path 需要在下方填音频绝对路径"),
-                io.String.Input("audio_path", default=""),
-                io.Autogrow.Input("ref_images", optional=True,
+                io.Int.Input("crf", display_name="视频质量 (CRF)", advanced=True, default=18, min=0, max=51, step=1),
+                io.Combo.Input("pix_fmt", display_name="像素格式", advanced=True, options=[DEFAULT, *tela.PIX_FMTS], default="yuv420p"),
+                io.DynamicCombo.Input("audio_mode", display_name="音频模式", options=[
+                    io.DynamicCombo.Option(label, [io.String.Input("audio_path", display_name="音频路径", default="")] if mode == "path" else [])
+                    for label, mode in tela.AUDIO_LABELS.items()
+                ]),
+                io.Autogrow.Input("ref_images", display_name="参考图像", optional=True,
                                   tooltip="参考图（Ref2VA）；每连一个槽位会自动多出下一个，batch 里每张图都是一条参考",
                                   template=io.Autogrow.TemplatePrefix(
-                                      input=io.Image.Input("ref_image"),
+                                      input=io.Image.Input("ref_image", display_name="参考图像"),
                                       prefix="ref_image_", min=0, max=MAX_REF_IMAGES)),
-                io.Autogrow.Input("ref_videos", optional=True,
+                io.Autogrow.Input("ref_videos", display_name="参考视频", optional=True,
                                   tooltip="参考视频（Ref2VA）",
                                   template=io.Autogrow.TemplatePrefix(
-                                      input=io.Video.Input("ref_video"),
+                                      input=io.Video.Input("ref_video", display_name="参考视频"),
                                       prefix="ref_video_", min=0, max=MAX_REF_VIDEOS)),
-                io.Autogrow.Input("ref_audios", optional=True,
+                io.Autogrow.Input("ref_audios", display_name="参考音频", optional=True,
                                   tooltip="参考音频；T2VA 也能用（只有音频参考时不算视觉参考）",
                                   template=io.Autogrow.TemplatePrefix(
-                                      input=io.Audio.Input("ref_audio"),
+                                      input=io.Audio.Input("ref_audio", display_name="参考音频"),
                                       prefix="ref_audio_", min=0, max=MAX_REF_AUDIOS)),
-                io.String.Input("ref_media_path", multiline=True, default="",
+                io.String.Input("ref_media_path", display_name="参考素材路径", advanced=True, multiline=True, default="",
                                 tooltip="已有的视频/音频绝对路径，一行一个；会先上传给后端"),
-                io.Image.Input("first_frame", optional=True, tooltip="仅 FL2VA"),
-                io.Image.Input("last_frame", optional=True, tooltip="仅 FL2VA"),
-                TelaModel.Input("model", optional=True),
-                TelaLoras.Input("loras", optional=True),
-                TelaRefMods.Input("refmods", optional=True),
-                TelaShots.Input("shots", optional=True),
-                TelaInpaint.Input("inpaint", optional=True),
-                io.String.Input("server_url", default=DEFAULT_BASE_URL),
+                io.Image.Input("first_frame", display_name="首帧", optional=True, tooltip="仅 FL2VA"),
+                io.Image.Input("last_frame", display_name="尾帧", optional=True, tooltip="仅 FL2VA"),
+                TelaModel.Input("model", display_name="模型", optional=True),
+                TelaLoras.Input("loras", display_name="LoRA 列表", optional=True),
+                TelaRefMods.Input("refmods", display_name="RefMod 列表", optional=True),
+                TelaShots.Input("shots", display_name="分镜", optional=True),
+                TelaInpaint.Input("inpaint", display_name="局部重绘", optional=True),
+                io.String.Input("server_url", display_name="后端地址", advanced=True, default=DEFAULT_BASE_URL),
             ],
             outputs=[
                 io.Image.Output(display_name="图像"),
                 io.Video.Output(display_name="视频"),
                 io.String.Output(display_name="成片路径"),
                 io.String.Output(display_name="任务信息"),
+                io.Audio.Output(display_name="音频"),
             ],
         )
 
     @classmethod
     def execute(cls, mode, prompt, negative_prompt, width, height, seconds,
-                sampler, steps, cfg, seed, crf, pix_fmt, audio_mode, audio_path, ref_media_path,
+                sampler, steps, cfg, seed, crf, pix_fmt, audio_mode, ref_media_path,
                 server_url, ref_images=None, ref_videos=None, ref_audios=None, first_frame=None,
-                last_frame=None, model=None, loras=None, refmods=None, shots=None, inpaint=None):
+                last_frame=None, model=None, loras=None, refmods=None, shots=None, inpaint=None, audio_path=""):
         client = TelaClient(server_url)
         leftovers: list[str] = []
         try:
             refs: list[dict] = []
             for tensor in _slot_values(ref_images):
                 for image in _image_batch(tensor):
-                    refs.append({"absPath": _upload_tensor(client, image, media.save_image_tensor, leftovers)})
+                    refs.append({"absPath": _upload_media(client, image, media.save_image_tensor, leftovers)})
             for video in _slot_values(ref_videos):
-                video_path = media.temp_path(".mp4")
-                media.save_video(video, video_path)
-                refs.append({"absPath": _upload(client, video_path, leftovers)})
+                refs.append({"absPath": _upload_media(client, video, media.save_video, leftovers, ".mp4")})
             for audio in _slot_values(ref_audios):
-                audio_path = media.temp_path(".wav")
-                media.save_audio(audio, audio_path)
-                refs.append({"absPath": _upload(client, audio_path, leftovers)})
+                tmp_audio_path = _upload_media(client, audio, media.save_audio, leftovers, ".wav")
+                refs.append({"absPath": tmp_audio_path})
             for line in ref_media_path.splitlines():
                 if line.strip():
-                    refs.append({"absPath": _upload_path(client, line, leftovers)})
-            first_path = _upload_tensor(client, first_frame, media.save_image_tensor, leftovers) if first_frame is not None else None
-            last_path = _upload_tensor(client, last_frame, media.save_image_tensor, leftovers) if last_frame is not None else None
+                    refs.append({"absPath": _upload_path(client, line)})
+            first_path = _upload_media(client, first_frame, media.save_image_tensor, leftovers) if first_frame is not None else None
+            last_path = _upload_media(client, last_frame, media.save_image_tensor, leftovers) if last_frame is not None else None
 
+            audio_mode, audio_path = tela.audio_selection(audio_mode, audio_path)
+            if audio_mode == "path":
+                if tela.media_kind(audio_path.strip('"')) != "audio":
+                    raise ValueError(f"请指定有效的音频文件路径：{audio_path}")
+                audio_path = _upload_path(client, audio_path)
+            model, loras = _resolve_models(client, model, loras)
+            refmods = _resolve_refmods(client, refmods)
+            if inpaint:
+                inpaint = _upload_inpaint(client, inpaint, leftovers)
             payload = tela.build_render_request({
                 "mode": mode, "prompt": prompt, "negativePrompt": negative_prompt,
                 "width": width, "height": height,
@@ -583,10 +672,9 @@ class TelaWebUIRender(io.ComfyNode):
         preview = None
         final: tuple[str, dict] | None = None
         try:
-            for event, data in client.stream_job(job_id):
-                if event == "__idle__":
-                    throw_exception_if_processing_interrupted()
-                elif event == "progress":
+            for event, data in client.stream_job(job_id, idle_timeout=0.25):
+                throw_exception_if_processing_interrupted()
+                if event == "progress":
                     progress.update_absolute(int(data.get("progress", 0)), 100, preview)
                 elif event == "preview":
                     preview = _preview_tuple(data.get("dataUrl"))
@@ -606,14 +694,19 @@ class TelaWebUIRender(io.ComfyNode):
 
         output_path = _resolve_output(client, record)
         if mode == "H3-Image":
-            image, video = media.load_image(output_path), None
+            image, video, audio = media.load_image(output_path), None, None
         else:
             image, video = media.first_video_frame(output_path), InputImpl.VideoFromFile(output_path)
+            audio = media.extract_video_audio(output_path)
+        duration = f"{payload['frames']} 帧"
+        if shots:
+            total = sum(shot.get("frames", payload["frames"]) for shot in shots)
+            duration = f"共 {len(shots)} 镜 · 共 {total} 帧"
         info = (
-            f"job={job_id} · {payload['width']}x{payload['height']} · {payload['frames']} 帧 · "
+            f"job={job_id} · {payload['width']}x{payload['height']} · {duration} · "
             f"seed={payload['seed']} · {output_path}"
         )
-        return io.NodeOutput(image, video, output_path, info)
+        return io.NodeOutput(image, video, output_path, info, audio)
 
 
 class TelaWebUIFreeVram(io.ComfyNode):
@@ -623,22 +716,34 @@ class TelaWebUIFreeVram(io.ComfyNode):
             node_id="TelaWebUIFreeVram",
             display_name="Tela 释放显存",
             category=CATEGORY,
-            description="调用后端 /api/vram/free。只有 tela serve 常驻时才会真正释放；每次 render 的子进程结束后显存自然归还。",
-            inputs=[io.String.Input("server_url", default=DEFAULT_BASE_URL)],
-            outputs=[io.String.Output(display_name="结果")],
+            is_output_node=True,
+            description="后端默认使用常驻 tela serve。可串联在任意节点之间（经过即释放常驻显存并原样透传），也可不连线单独运行。",
+            inputs=[
+                io.AnyType.Input("anything", display_name="任意输入", optional=True,
+                                 tooltip="可接入任意上游输出（如视频/图像/路径），经过此节点时先释放显存再原样透传"),
+                io.String.Input("server_url", display_name="后端地址", advanced=True, default=DEFAULT_BASE_URL),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="透传输出"),
+                io.String.Output(display_name="结果"),
+            ],
         )
 
     @classmethod
-    def execute(cls, server_url):
+    def fingerprint_inputs(cls, **kwargs):
+        return float("nan")
+
+    @classmethod
+    def execute(cls, server_url, anything=None):
         result = TelaClient(server_url).free_vram()
-        return io.NodeOutput(result.get("message", "已释放"))
+        return io.NodeOutput(anything, result.get("message", "已释放"))
 
 
 class TelaWebUIExtension(ComfyExtension):
     async def get_node_list(self):
         return [
             TelaWebUIModels, TelaWebUILoraStack, TelaWebUIRefModLoader, TelaWebUIRefModBuilder,
-            TelaWebUIShot, TelaWebUIInpaint, TelaWebUIRender, TelaWebUIFreeVram,
+            TelaWebUIPeRefs, TelaWebUIShot, TelaWebUIInpaint, TelaWebUIRender, TelaWebUIFreeVram,
         ]
 
 
