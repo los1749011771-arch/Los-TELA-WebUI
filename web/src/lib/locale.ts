@@ -30,6 +30,7 @@ const messages: Record<string, string> = {
   'servePort must be an integer between 1 and 65535': '服务端口必须是 1 至 65535 之间的整数。',
   'Invalid engineMode': '请选择有效的引擎模式。',
   'Invalid defaultVramBudget': '请选择有效的显存预算。',
+  'residentEngine must be a boolean': '请选择是否启用常驻推理引擎。',
   'An upload file is required': '请选择要上传的文件。',
   'Unsupported upload media type': '不支持此文件格式。',
   'Upload file is empty': '上传的文件为空。',

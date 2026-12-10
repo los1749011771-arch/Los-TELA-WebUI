@@ -19,6 +19,7 @@ export const defaultConfig: Config = {
   telaPath: join(repoDir, 'bin', 'tela', 'tela.exe'),
   engineMode: 'auto',
   servePort: 8765,
+  residentEngine: true,
   defaultVramBudget: '16gb',
 };
 
@@ -70,6 +71,10 @@ function mergeConfig(base: Config, value: unknown): Config {
     config[key] = resolve(path);
   }
   const { engineMode, servePort, defaultVramBudget } = value;
+  if (value.residentEngine !== undefined) {
+    if (typeof value.residentEngine !== 'boolean') throw new InputError('residentEngine must be a boolean');
+    config.residentEngine = value.residentEngine;
+  }
   if (engineMode !== undefined) {
     if (engineMode !== 'auto' && engineMode !== 'real' && engineMode !== 'mock') throw new InputError('Invalid engineMode');
     config.engineMode = engineMode;

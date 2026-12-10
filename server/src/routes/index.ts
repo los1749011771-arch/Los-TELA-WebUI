@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { modelCatalog } from '../catalog.js';
 import { type ConfigStore, hasCode, InputError, isObject, standaloneModelsDir } from '../config.js';
 import { type JobQueue } from '../jobs.js';
+import { serveManager } from '../serve.js';
 import { engineState, freeVram, getTelaVersion, isServeRunning, runDoctor } from '../runner.js';
 import { h3ModelSubdirs, modelCategories, scanModels } from '../scanner.js';
 import { buildUploadFilename, writableStoragePath } from '../storage.js';
@@ -97,6 +98,7 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
   app.addHook('preClose', async () => {
     for (const close of streams) close();
     await jobs.close();
+    await serveManager.stop();
   });
 
   app.get('/api/health', async () => {
@@ -110,7 +112,15 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
   });
   app.get('/api/doctor', () => runDoctor(configStore.get()));
   app.get('/api/config', () => configStore.get());
-  app.put<{ Body: unknown }>('/api/config', request => configStore.update(request.body));
+  app.put<{ Body: unknown }>('/api/config', async request => {
+    const previous = configStore.get();
+    const nextConfig = await configStore.update(request.body);
+    if (!jobs.activeJobId && (!nextConfig.residentEngine || nextConfig.servePort !== previous.servePort ||
+        nextConfig.telaPath !== previous.telaPath || nextConfig.modelsDir !== previous.modelsDir)) {
+      await serveManager.stop();
+    }
+    return nextConfig;
+  });
   app.get('/api/models', () => scanModels(configStore.get().modelsDir));
   app.get('/api/refmods', async () => ({ refmods: await listRefMods(configStore.get()) }));
   app.post<{ Body: unknown }>('/api/refmods', async (request, reply) =>

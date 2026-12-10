@@ -74,9 +74,12 @@ async function selectDefaults(models: ScannedModels, group: 'video' | 'image'): 
       }
     }
   }
+  const family = group === 'image' ? /qwen3[_-]?vl/i : /minimax[_-]?h3/i;
+  const nvfp4Encoder = models.textEncoders.find(asset =>
+    asset.group === 'shared' && family.test(asset.displayName) && /nvfp4/i.test(asset.displayName));
   const defaults: ModelDefaults = {
     checkpoint,
-    textEncoder: select('textEncoders', group === 'image' ? /qwen3[_-]?vl/i : /minimax[_-]?h3/i, 'shared'),
+    textEncoder: nvfp4Encoder?.absPath ?? select('textEncoders', family, 'shared'),
   };
   if (group === 'image') {
     defaults.imageVae = select('imageVaes', /image[-_]?vae/i, 'image') ??

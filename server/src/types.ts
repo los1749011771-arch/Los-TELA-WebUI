@@ -8,6 +8,7 @@ export interface Config {
   telaPath: string;
   engineMode: EngineMode;
   servePort: number;
+  residentEngine: boolean;
   defaultVramBudget: VramBudget;
 }
 
@@ -106,6 +107,7 @@ export interface RenderRequest {
   sampler?: SamplerType;
   steps?: number;
   cfg?: number;
+  vaeVideoDecQuant?: 'auto' | 'int8' | 'int8:bf16';
   quant?: 'auto' | QuantType | `dit=${QuantType}`;
   spark?: 'on' | 'off';
   stepCache?: 'off' | 'reuse' | 'tea' | 'taylor';

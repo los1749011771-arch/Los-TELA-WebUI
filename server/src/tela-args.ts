@@ -179,13 +179,12 @@ export function validateRenderRequest(value: unknown): RenderRequest {
   if (value.windowOverlap !== undefined) request.windowOverlap = number(value.windowOverlap, 'windowOverlap', 0);
   if (value.pixFmt !== undefined) request.pixFmt = choice(value.pixFmt, 'pixFmt', ['yuv420p', 'yuv444p']);
   if (value.sampler !== undefined) request.sampler = choice(value.sampler, 'sampler', samplers);
-  if (value.spark !== undefined) request.spark = choice(value.spark, 'spark', ['on', 'off']);
+  if (value.vaeVideoDecQuant !== undefined) request.vaeVideoDecQuant = validateVaeVideoDecQuant(value.vaeVideoDecQuant);
+  if (value.spark !== undefined && value.spark !== 'auto') request.spark = choice(value.spark, 'spark', ['on', 'off']);
   if (value.stepCache !== undefined) request.stepCache = choice(value.stepCache, 'stepCache', ['off', 'reuse', 'tea', 'taylor']);
   if (value.vramBudget !== undefined) request.vramBudget = choice(value.vramBudget, 'vramBudget', vramBudgets);
   if (value.quant !== undefined) {
-    const quant = string(value.quant, 'quant');
-    request.quant = choice(quant.replace(/^dit=/, ''), 'quant for sm_120',
-      quant === 'auto' ? ['auto'] : ['nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16']);
+    request.quant = normalizeQuant(value.quant);
   }
   return request;
 }
@@ -195,6 +194,25 @@ export interface RenderFiles {
   promptFile: string;
   negativePromptFile?: string;
   shotsFile?: string;
+}
+
+export function validateVaeVideoDecQuant(value: unknown) {
+  return choice(value, 'vaeVideoDecQuant for sm_120', ['auto', 'int8', 'int8:bf16']);
+}
+
+export function normalizeQuant(value: unknown) {
+  const quant = string(value, 'quant');
+  return choice(quant.replace(/^dit=/, ''), 'quant for sm_120',
+    quant === 'auto' ? ['auto'] : ['nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16']);
+}
+
+export function buildLoraArgs(loras: RenderRequest['loras']): string[] {
+  if (!loras?.length) return ['--lora', 'none'];
+  return loras.flatMap(lora => {
+    const strength = lora.strength ?? (lora.mode ? 1 : undefined);
+    const suffix = lora.mode ? `:${lora.mode}` : '';
+    return ['--lora', strength === undefined ? lora.absPath : `${lora.absPath}:${strength}${suffix}`];
+  });
 }
 
 export function buildRenderArgs(value: unknown, config: Config, files: RenderFiles): string[] {
@@ -222,6 +240,7 @@ export function buildRenderArgs(value: unknown, config: Config, files: RenderFil
     if (option !== undefined) args.push(`--${flag}`, String(option));
   }
   if (request.quant && request.quant !== 'auto') args.push('--quant', `dit=${request.quant}`);
+  if (request.vaeVideoDecQuant && request.vaeVideoDecQuant !== 'auto') args.push('--quant', `vae-video-dec=${request.vaeVideoDecQuant}`);
   if (request.canvas) args.push('--canvas', request.canvas);
   if (request.mask) args.push('--mask', `${request.mask.absPath}${request.mask.invert ? ':invert' : ''}${request.mask.grow !== undefined ? `:grow=${request.mask.grow}` : ''}${request.mask.feather !== undefined ? `:feather=${request.mask.feather}` : ''}`);
   if (request.denoise !== undefined) args.push('--denoise', String(request.denoise));
@@ -236,11 +255,6 @@ export function buildRenderArgs(value: unknown, config: Config, files: RenderFil
       : `${refmod.absPath}:${refmod.strength ?? 1}${refmod.copies === undefined ? '' : `:${refmod.copies}`}`);
   }
   for (const ref of request.refs ?? []) args.push('--ref', ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
-  if (!request.loras?.length) args.push('--lora', 'none');
-  for (const lora of request.loras ?? []) {
-    const strength = lora.strength ?? (lora.mode ? 1 : undefined);
-    const suffix = lora.mode ? `:${lora.mode}` : '';
-    args.push('--lora', strength === undefined ? lora.absPath : `${lora.absPath}:${strength}${suffix}`);
-  }
+  args.push(...buildLoraArgs(request.loras));
   return args;
 }

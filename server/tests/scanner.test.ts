@@ -90,6 +90,17 @@ describe('scanModels', () => {
     expect(result.loras).toEqual([]);
   });
 
+  it('prefers the NVFP4 text encoder within each model family', async () => {
+    await fixture('text_encoders/aaa_minimax-h3.safetensors');
+    const image = await fixture('text_encoders/aaa_qwen3_vl.safetensors');
+    const video = await fixture('text_encoders/minimax-h3_NVFP4.safetensors');
+    expect((await scanModels(base)).defaults.image.textEncoder).toBe(image);
+    const quantizedImage = await fixture('text_encoders/nvfp4_Qwen3-VL.safetensors');
+    const { defaults } = await scanModels(base);
+    expect(defaults.video.textEncoder).toBe(video);
+    expect(defaults.image.textEncoder).toBe(quantizedImage);
+  });
+
   it('reports an unavailable model directory', async () => {
     const result = await scanModels(join(base, 'missing'));
     expect(result.warnings).toHaveLength(1);

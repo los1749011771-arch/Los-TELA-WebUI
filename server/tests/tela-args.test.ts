@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultConfig } from '../src/config.js';
+import { defaultConfig, InputError } from '../src/config.js';
 import { buildRenderArgs, validateRenderRequest } from '../src/tela-args.js';
 import { samplers, type RenderRequest } from '../src/types.js';
 
@@ -77,6 +77,16 @@ describe('render arguments', () => {
   it.each(['nvfp4', 'nvfp4a8', 'w4a8', 'int8', 'bf16'])('emits dit quant %s', quant => {
     expect(values(args({ quant }), '--quant')).toEqual([`dit=${quant}`]);
     expect(validateRenderRequest({ ...base, quant: `dit=${quant}` }).quant).toBe(quant);
+  });
+
+  it.each(['int8', 'int8:bf16'])('emits the supported video decoder quant %s', vaeVideoDecQuant => {
+    expect(values(args({ quant: 'nvfp4', vaeVideoDecQuant }), '--quant'))
+      .toEqual(['dit=nvfp4', `vae-video-dec=${vaeVideoDecQuant}`]);
+  });
+
+  it('omits automatic decoder quantization and rejects int4', () => {
+    expect(values(args({ vaeVideoDecQuant: 'auto' }), '--quant')).toEqual([]);
+    expect(() => validateRenderRequest({ ...base, vaeVideoDecQuant: 'int4' })).toThrow(InputError);
   });
 
   it('omits automatic quant and clears preset LoRAs when empty', () => {

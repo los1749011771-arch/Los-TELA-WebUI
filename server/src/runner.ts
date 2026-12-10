@@ -8,6 +8,7 @@ import { ensureTelaModelsBridge } from './bridge.js';
 import { errorMessage, isObject } from './config.js';
 import { createPreviewStream, rgbPreview } from './preview-stream.js';
 import { modelCategories, scanModels } from './scanner.js';
+import { canUseResidentServe, serveManager } from './serve.js';
 import { buildRenderArgs, mediaKind } from './tela-args.js';
 import { writableStoragePath } from './storage.js';
 import type { Config, DoctorResponse, JobRecord, RenderRequest, SseEvent } from './types.js';
@@ -216,6 +217,41 @@ async function runMock(job: JobRecord, signal: AbortSignal, emit: (event: Runner
   if (result.code !== 0) throw new Error(`ffmpeg exited with ${result.code ?? result.exitSignal}`);
 }
 
+async function runCliRender(request: RenderRequest, config: Config, effectiveModelsDir: string, job: JobRecord,
+  signal: AbortSignal, emit: (event: RunnerEvent) => void, log: LineListener): Promise<void> {
+  const temporary = await mkdtemp(join(tmpdir(), 'tela-prompts-'));
+  try {
+    const promptFile = join(temporary, 'prompt.txt');
+    const negativePromptFile = join(temporary, 'negative.txt');
+    await writeFile(promptFile, request.prompt.trim() ? request.prompt : request.shots?.[0]?.prompt ?? '', 'utf8');
+    if (request.negativePrompt) await writeFile(negativePromptFile, request.negativePrompt, 'utf8');
+    const shotsFile = request.shots?.length ? join(temporary, 'shots.json') : undefined;
+    if (shotsFile) await writeFile(shotsFile, JSON.stringify(buildShotsJson(request)), 'utf8');
+    const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile, shotsFile });
+    let lastStderr = '';
+    let lastErrorStderr = '';
+    const trackProgress = createProgressTracker(request.shots?.length);
+    const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
+      log(line, stream);
+      if (stream === 'stderr') {
+        const detail = line.trim();
+        if (detail) lastStderr = detail;
+        if (/tela:|error/i.test(detail)) lastErrorStderr = detail;
+      }
+      const progress = trackProgress(line);
+      if (!progress) return;
+      emit({ type: 'progress', data: progress });
+    }, data => emit({ type: 'preview', data }));
+    if (result.code !== 0) {
+      const detail = lastErrorStderr || lastStderr;
+      const message = `Tela exited with ${result.code ?? result.exitSignal}`;
+      throw new Error(detail ? `${message}: ${detail}`.slice(0, 240).trimEnd() : message);
+    }
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
 export async function runRender(
   config: Config, job: JobRecord, signal: AbortSignal, emit: (event: RunnerEvent) => void,
 ): Promise<void> {
@@ -228,55 +264,49 @@ export async function runRender(
   if (engineMode === 'mock') {
     await runMock(job, signal, emit, log);
   } else {
-    const temporary = await mkdtemp(join(tmpdir(), 'tela-prompts-'));
-    try {
-      const promptFile = join(temporary, 'prompt.txt');
-      const negativePromptFile = join(temporary, 'negative.txt');
-      await writeFile(promptFile, job.request.prompt.trim() ? job.request.prompt : job.request.shots?.[0]?.prompt ?? '', 'utf8');
-      if (job.request.negativePrompt) await writeFile(negativePromptFile, job.request.negativePrompt, 'utf8');
-      const shotsFile = job.request.shots?.length ? join(temporary, 'shots.json') : undefined;
-      if (shotsFile) await writeFile(shotsFile, JSON.stringify(buildShotsJson(job.request)), 'utf8');
-      const models = await scanModels(config.modelsDir);
-      const isImage = job.request.mode === 'H3-Image';
-      const defaults = isImage ? models.defaults.image : models.defaults.video;
-      const candidates = models.checkpoints.filter(model => model.group === 'video');
-      const mode = job.request.mode.toLowerCase();
-      const modeCheckpoint = isImage ? undefined : candidates.find(model => model.displayName.toLowerCase().includes(mode));
-      const request = {
-        ...job.request,
-        checkpoint: job.request.checkpoint ?? modeCheckpoint?.absPath ?? defaults.checkpoint,
-        textEncoder: job.request.textEncoder ?? defaults.textEncoder,
-        videoVae: job.request.videoVae ?? defaults.videoVae,
-        audioVae: job.request.audioVae ?? defaults.audioVae,
-        imageVae: job.request.imageVae ?? defaults.imageVae,
-      };
-      const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
-      const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile, shotsFile });
-      let lastStderr = '';
-      let lastErrorStderr = '';
-      const trackProgress = createProgressTracker(job.request.shots?.length);
-      const result = await runProcess(config.telaPath, args, signal, (line, stream) => {
-        log(line, stream);
-        if (stream === 'stderr') {
-          const detail = line.trim();
-          if (detail) lastStderr = detail;
-          if (/tela:|error/i.test(detail)) lastErrorStderr = detail;
-        }
-        const progress = trackProgress(line);
-        if (!progress) return;
-        emit({ type: 'progress', data: progress });
-      }, data => emit({ type: 'preview', data }));
-      if (result.code !== 0) {
-        const detail = lastErrorStderr || lastStderr;
-        const message = `Tela exited with ${result.code ?? result.exitSignal}`;
-        throw new Error(detail ? `${message}: ${detail}`.slice(0, 240).trimEnd() : message);
+    const models = await scanModels(config.modelsDir);
+    const isImage = job.request.mode === 'H3-Image';
+    const defaults = isImage ? models.defaults.image : models.defaults.video;
+    const candidates = models.checkpoints.filter(model => model.group === 'video');
+    const mode = job.request.mode.toLowerCase();
+    const modeCheckpoint = isImage ? undefined : candidates.find(model => model.displayName.toLowerCase().includes(mode));
+    const request = {
+      ...job.request,
+      checkpoint: job.request.checkpoint ?? modeCheckpoint?.absPath ?? defaults.checkpoint,
+      textEncoder: job.request.textEncoder ?? defaults.textEncoder,
+      videoVae: job.request.videoVae ?? defaults.videoVae,
+      audioVae: job.request.audioVae ?? defaults.audioVae,
+      imageVae: job.request.imageVae ?? defaults.imageVae,
+    };
+    const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
+    const outcome = config.residentEngine && canUseResidentServe(request)
+      ? await serveManager.runVideoRender(request, config, effectiveModelsDir, job.outputPath, signal, emit, log)
+      : 'fallback-cli';
+    if (outcome === 'fallback-cli') {
+      if (serveManager.isManagedRunning()) {
+        const released = await serveManager.free(config).catch(() => undefined);
+        if (!released?.ok) await serveManager.stop();
+        log('[serve] Released resident VRAM before CLI render', 'stdout');
       }
-    } finally {
-      await rm(temporary, { recursive: true, force: true });
+      await runCliRender(request, config, effectiveModelsDir, job, signal, emit, log);
     }
   }
   const output = await stat(job.outputPath);
   if (!output.isFile() || !output.size) throw new Error('The renderer did not produce an output file');
+}
+
+export function parseDoctorText(text: string): Record<string, unknown> {
+  const gpuMatch = text.match(/\bgpu\s+(.+?)\s+\((sm_\d+)\)\s*\|[^|]*\|\s*(\S+)/i);
+  if (!gpuMatch?.[1] || !gpuMatch[2] || !gpuMatch[3]) return { raw: text };
+  return {
+    gpu: {
+      ok: gpuMatch[3].toLowerCase() === 'supported',
+      name: gpuMatch[1].trim(),
+      architecture: gpuMatch[2],
+      support: gpuMatch[3],
+    },
+    raw: text,
+  };
 }
 
 export async function runDoctor(config: Config): Promise<DoctorResponse> {
@@ -301,8 +331,17 @@ export async function runDoctor(config: Config): Promise<DoctorResponse> {
   try {
     const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
     const result = await capture(config.telaPath, ['doctor', '--json', '--models', effectiveModelsDir]);
-    const diagnostics: unknown = JSON.parse(result.stdout);
-    return { ...summary, ok: isObject(diagnostics) && typeof diagnostics.ok === 'boolean' ? diagnostics.ok : result.code === 0, diagnostics };
+    try {
+      const diagnostics: unknown = JSON.parse(result.stdout);
+      return { ...summary, ok: isObject(diagnostics) && typeof diagnostics.ok === 'boolean' ? diagnostics.ok : result.code === 0, diagnostics };
+    } catch (jsonError) {
+      const fallback = await capture(config.telaPath, ['doctor', '--models', effectiveModelsDir]);
+      if (fallback.code === 0) {
+        const text = fallback.stdout || fallback.stderr;
+        return { ...summary, ok: true, diagnostics: parseDoctorText(text) };
+      }
+      throw jsonError;
+    }
   } catch (error) {
     return { ...summary, ok: false, diagnostics: null, error: errorMessage(error) };
   }
@@ -325,6 +364,10 @@ export async function isServeRunning(config: Config): Promise<boolean> {
 }
 
 export async function freeVram(config: Config) {
+  if (serveManager.isManagedRunning()) {
+    const result = await serveManager.free(config);
+    return { ...result, freedAt: result.ok ? new Date().toISOString() : null };
+  }
   const { engineMode } = await engineState(config);
   const done = (message: string) => ({ ok: true, freedAt: new Date().toISOString(), message });
   if (engineMode === 'mock') return done('Mock VRAM released');

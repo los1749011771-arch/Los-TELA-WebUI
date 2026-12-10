@@ -91,6 +91,8 @@ export function SettingsDialog({ initial, onClose, onSave }: {
         </label>
       </div>
       <Select label="默认显存预算" value={draft.defaultVramBudget} options={budgetOptions} onChange={defaultVramBudget => update({ defaultVramBudget })} />
+      <label className="check-row"><input type="checkbox" name="residentEngine" aria-describedby="resident-engine-note" checked={draft.residentEngine} onChange={event => update({ residentEngine: event.target.checked })} />常驻推理引擎 (tela serve)</label>
+      <p id="resident-engine-note" className="field-note">复用常驻进程跳过冷启动；分镜、RefMod、局部重绘与图片模式自动回退 CLI；空闲 60 秒自动释放显存。</p>
       {error && <p className="banner error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" onClick={onClose}>关闭</button><button className="primary" disabled={saving}>{saving ? '正在保存…' : '保存设置'}</button></div>
     </form>

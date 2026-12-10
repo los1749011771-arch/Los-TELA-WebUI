@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildShotsJson, createProgressTracker, parseProgress } from '../src/runner.js';
+import { buildShotsJson, createProgressTracker, parseDoctorText, parseProgress } from '../src/runner.js';
 import type { RenderRequest } from '../src/types.js';
 
 const baseRequest: RenderRequest = {
@@ -130,6 +130,16 @@ describe('createProgressTracker', () => {
     expect(track('shot i=1/2 frames=362')?.progress).toBe(0);
     expect(track('step 1/8')).toEqual({
       progress: 20, step: 1, total: 8, stage: 'Step 1/8', shot: 2, totalShots: 2,
+    });
+  });
+});
+
+describe('parseDoctorText', () => {
+  it('extracts GPU name and architecture from tela v0.5.18 text doctor output', () => {
+    const sample = '  .:=#  sfumato - tela doctor  v0.5.18 (abi v5)\n  .:=#  gpu         RTX 5060 Ti (sm_120) | 14.0 GB / 15.9 GB free | supported\n';
+    expect(parseDoctorText(sample)).toEqual({
+      gpu: { ok: true, name: 'RTX 5060 Ti', architecture: 'sm_120', support: 'supported' },
+      raw: sample,
     });
   });
 });
