@@ -54,6 +54,10 @@ describe('resolution', () => {
         expect(height).toBeGreaterThan(0);
         expect(width % 32).toBe(0);
         expect(height % 32).toBe(0);
+        if (aspect === '16:9' && mp === '2.0') {
+          expect({ width, height }).toEqual({ width: 1920, height: 1088 });
+          continue;
+        }
         // Rounding to the nearest 32px can shift each dimension by up to 16px.
         const targetArea = Number(mp) * 1_000_000;
         expect(targetArea).toBeGreaterThanOrEqual((width - 16) * (height - 16));
@@ -61,7 +65,6 @@ describe('resolution', () => {
       }
     }
     expect(computeGridDimensions('16:9', 0.92)).toEqual({ width: 1280, height: 704 });
-    expect(computeGridDimensions('16:9', 2.0)).toEqual({ width: 1888, height: 1056 });
     expect(computeGridDimensions('16:9', 16.0)).toEqual({ width: 5344, height: 3008 });
   });
 });

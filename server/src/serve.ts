@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -20,7 +22,8 @@ function isAudioMode(audio: string | undefined) {
 export function canUseResidentServe(request: RenderRequest): boolean {
   return request.mode !== 'H3-Image' && !request.shots?.length && !request.refmods?.length &&
     !request.canvas && !request.mask && !request.facefix && request.denoise === undefined &&
-    request.diffDiffusion === undefined && (request.audio === undefined || isAudioMode(request.audio));
+    request.diffDiffusion === undefined && !request.refs?.some(ref => ref.size) &&
+    (request.audio === undefined || isAudioMode(request.audio));
 }
 
 export function computeServeFingerprint(request: RenderRequest, config: Config, effectiveModelsDir: string): string {
@@ -67,6 +70,30 @@ export function buildServeVideoPayload(request: RenderRequest): Record<string, u
   if (request.negativePrompt) payload.negative_prompt = request.negativePrompt;
   if (isAudioMode(request.audio)) payload.audio = request.audio;
   if (request.refs?.length) payload.refs = request.refs.map(ref => ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
+  return payload;
+}
+
+const mimeByExt: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo', '.m4v': 'video/mp4',
+  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/opus', '.aiff': 'audio/aiff',
+};
+
+async function fileToDataUri(absPath: string): Promise<string> {
+  const mime = mimeByExt[extname(absPath).toLowerCase()] ?? 'application/octet-stream';
+  const bytes = await readFile(absPath);
+  return `data:${mime};base64,${bytes.toString('base64')}`;
+}
+
+export async function resolveServeVideoPayload(request: RenderRequest): Promise<Record<string, unknown>> {
+  const payload = buildServeVideoPayload(request);
+  if (request.firstFrame) payload.first_frame = await fileToDataUri(request.firstFrame);
+  if (request.lastFrame) payload.last_frame = await fileToDataUri(request.lastFrame);
+  if (request.refs?.length) {
+    payload.refs = await Promise.all(request.refs.map(ref => fileToDataUri(ref.absPath)));
+  }
   return payload;
 }
 
@@ -199,11 +226,12 @@ class ServeManager {
           throw startup.reason ?? error;
         }
       }
+      const payload = await resolveServeVideoPayload(request);
       const active = AbortSignal.any([signal, managed.exited]);
       const timed = () => AbortSignal.any([active, AbortSignal.timeout(15_000)]);
       submitting = true;
       const response = await checked(base + '/v1/videos', { method: 'POST', signal: timed(),
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildServeVideoPayload(request)) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const submission: unknown = await response.json();
       if (!isObject(submission) || typeof submission.id !== 'string' || !submission.id) throw new Error('Missing Tela serve video id');
       jobUrl = base + '/v1/videos/' + encodeURIComponent(submission.id);

@@ -1,11 +1,11 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigStore, defaultConfig, InputError } from '../src/config.js';
-import { buildServeArgs, buildServeVideoPayload, canUseResidentServe, computeServeFingerprint, serveManager } from '../src/serve.js';
+import { buildServeArgs, buildServeVideoPayload, canUseResidentServe, computeServeFingerprint, resolveServeVideoPayload, serveManager } from '../src/serve.js';
 import type { RenderRequest } from '../src/types.js';
 
 const base: RenderRequest = { mode: 'T2VA', prompt: 'scene', width: 640, height: 384, frames: 22 };
@@ -24,8 +24,31 @@ describe('resident request mapping', () => {
   it.each<Partial<RenderRequest>>([
     { mode: 'H3-Image' }, { shots: [{ prompt: 'scene' }] }, { refmods: [{ absPath: adapter }] },
     { canvas: ref }, { mask: { absPath: ref } }, { facefix: true }, { denoise: 0 },
-    { diffDiffusion: 'off' }, { audio: resolve('input.wav') },
+    { diffDiffusion: 'off' }, { audio: resolve('input.wav') }, { refs: [{ absPath: ref, size: '640x384' }] },
   ])('falls back for %j', patch => expect(canUseResidentServe({ ...base, ...patch })).toBe(false));
+
+  it('encodes local reference files as base64 data URIs for HTTP /v1/videos', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tela-datauri-'));
+    try {
+      const png = join(directory, 'frame.png');
+      const wav = join(directory, 'voice.wav');
+      await writeFile(png, 'pngbytes');
+      await writeFile(wav, 'wavbytes');
+      const payload = await resolveServeVideoPayload({
+        ...base,
+        mode: 'Ref2VA',
+        firstFrame: png,
+        refs: [{ absPath: png }, { absPath: wav }],
+      });
+      expect(payload.first_frame).toBe(`data:image/png;base64,${Buffer.from('pngbytes').toString('base64')}`);
+      expect(payload.refs).toEqual([
+        `data:image/png;base64,${Buffer.from('pngbytes').toString('base64')}`,
+        `data:audio/wav;base64,${Buffer.from('wavbytes').toString('base64')}`,
+      ]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 
   it('fingerprints startup options independently of video inputs', () => {
     const fingerprint = (patch: Partial<RenderRequest>, config = defaultConfig) =>

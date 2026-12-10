@@ -45,6 +45,8 @@ export function clampMegapixelsForMode(mp: string, mode: RenderMode): Megapixels
 }
 
 export function computeGridDimensions(aspect: Aspect, megapixels: number) {
+  // Use the 32px-aligned 1080p format for the landscape 2 MP preset.
+  if (aspect === '16:9' && megapixels === 2) return { width: 1920, height: 1088 };
   const [wide, high] = aspect.split(':').map(Number);
   const ratio = wide / high;
   const area = megapixels * 1_000_000;
