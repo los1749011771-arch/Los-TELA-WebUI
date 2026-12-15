@@ -128,7 +128,7 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
   };
   flag('--models', config?.modelsDir);
   flag('--preview', 'on');
-  flag('--prompt', request.prompt.trim() ? request.prompt : request.shots?.[0]?.prompt ?? request.prompt);
+  if (!request.shots?.length) flag('--prompt', request.prompt);
   if (request.negativePrompt) flag('--prompt-neg', request.negativePrompt);
   flag('--size', `${request.width}x${request.height}`);
   flag('--frames', alignFrames(request.frames, request.mode));
@@ -140,7 +140,10 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
     checkpoint: request.checkpoint, 'text-encoder': request.textEncoder,
     'video-vae': request.videoVae, 'audio-vae': request.audioVae, 'image-vae': request.imageVae,
     'first-frame': request.firstFrame, 'last-frame': request.lastFrame, audio: request.audio,
-    'pix-fmt': request.pixFmt, sampler: request.sampler, steps: request.steps, cfg: request.cfg,
+    'pix-fmt': request.pixFmt, sampler: request.sampler,
+    steps: request.knots ? undefined : request.steps,
+    knots: request.knots,
+    cfg: request.cfg,
     spark: request.spark, 'step-cache': request.stepCache,
     'window-frames': request.windowFrames, 'window-overlap': request.windowOverlap,
   };
@@ -153,6 +156,12 @@ export function buildCliPreview(request: RenderRequest, config?: Pick<Config, 'm
   if (request.facefix) command.push('--facefix');
   if (request.shots?.length) flag('--shots', '@storyboard.json');
   for (const refmod of request.refmods ?? []) flag('--refmod', refmod.strength === undefined && refmod.copies === undefined ? refmod.absPath : `${refmod.absPath}:${refmod.strength ?? 1}${refmod.copies === undefined ? '' : `:${refmod.copies}`}`);
+  if (request.upscaler) {
+    const parts = [request.upscaler.model];
+    if (request.upscaler.scale !== undefined) parts.push(`x${request.upscaler.scale}`);
+    if (request.upscaler.quant && request.upscaler.quant !== 'auto') parts.push(`quant=${request.upscaler.quant}`);
+    flag('--upscaler', parts.join(':'));
+  }
   for (const ref of request.refs ?? []) flag('--ref', ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
   if (!request.loras?.length) flag('--lora', 'none');
   for (const lora of request.loras ?? []) {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scanModels } from '../src/scanner.js';
+import { resolveUpscalerAssets, scanModels } from '../src/scanner.js';
 
 let base: string;
 beforeEach(async () => { base = await mkdtemp(join(tmpdir(), 'tela-scanner-')); });
@@ -105,5 +105,25 @@ describe('scanModels', () => {
     const result = await scanModels(join(base, 'missing'));
     expect(result.warnings).toHaveLength(1);
     expect(result.checkpoints).toEqual([]);
+  });
+});
+
+describe('SeedVR2 asset discovery', () => {
+  it('selects local FP16 3B weights and the matching VAE for the 2x preset', async () => {
+    await fixture('SEEDVR2/seedvr2_ema_3b_fp8_e4m3fn.safetensors');
+    const model = await fixture('SEEDVR2/seedvr2_ema_3b_fp16.safetensors');
+    const vae = await fixture('SEEDVR2/ema_vae_fp16.safetensors');
+
+    expect(await resolveUpscalerAssets(base, { model: 'seedvr2' })).toEqual({ model, vae, scale: 2 });
+    expect(await resolveUpscalerAssets(base, { model: 'seedvr2-7b' })).toEqual({ model: 'seedvr2-7b' });
+
+    const model7b = await fixture('SEEDVR2/seedvr2_7b_sharp_fp16.safetensors');
+    expect(await resolveUpscalerAssets(base, { model: 'seedvr2-7b' })).toEqual({ model: model7b, vae, scale: 2 });
+  });
+
+  it('still finds weights in the legacy directory and preserves explicit settings', async () => {
+    const model = await fixture('diffusion_models/seedvr2_ema_3b_fp16.safetensors');
+    const vae = await fixture('vae/custom.safetensors');
+    expect(await resolveUpscalerAssets(base, { model: 'seedvr2', vae, scale: 3 })).toEqual({ model, vae, scale: 3 });
   });
 });

@@ -22,7 +22,9 @@ describe('resident request mapping', () => {
   ])('accepts supported video inputs %j', patch => expect(canUseResidentServe({ ...base, ...patch })).toBe(true));
 
   it.each<Partial<RenderRequest>>([
-    { mode: 'H3-Image' }, { shots: [{ prompt: 'scene' }] }, { refmods: [{ absPath: adapter }] },
+    { mode: 'H3-Image' }, { mode: 'Upscale', upscaleInput: ref, upscaler: { model: 'relayvsr' } },
+    { upscaler: { model: 'relayvsr' } }, { swigluQuant: 'off' }, { knots: '1,0.5,0' },
+    { shots: [{ prompt: 'scene' }] }, { refmods: [{ absPath: adapter }] },
     { canvas: ref }, { mask: { absPath: ref } }, { facefix: true }, { denoise: 0 },
     { diffDiffusion: 'off' }, { audio: resolve('input.wav') }, { refs: [{ absPath: ref, size: '640x384' }] },
   ])('falls back for %j', patch => expect(canUseResidentServe({ ...base, ...patch })).toBe(false));

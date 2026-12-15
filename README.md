@@ -1,6 +1,6 @@
 # Los-TELA-WebUI
 
-独立的本地 MiniMax-H3 可视化工作台，基于 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) v0.5.18。无需依赖 ComfyUI 即可独立出图出视频，同时附带轻量级 ComfyUI 节点包 `los-tela-nodes`。
+独立的本地 MiniMax-H3 可视化工作台，基于 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) v0.5.19。无需依赖 ComfyUI 即可独立出图出视频，同时附带轻量级 ComfyUI 节点包 `los-tela-nodes`。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 - Windows x86_64、NVIDIA GPU，以及支持 CUDA 12.8+ 或 13.0+ 的驱动。
 - [Node.js 26+](https://nodejs.org/)。
 - FFmpeg 和 ffprobe 已安装并加入 `PATH`。
-- `tela v0.5.18`：放在 `bin/tela/tela.exe`。如果缺少，启动器会询问是否从 GitHub 自动下载并校验；也可从 [官方 v0.5.18 Release](https://github.com/sfumato-ai/tela/releases/tag/v0.5.18) 手动下载（CUDA 13.0+ 驱动推荐 `cu134` 版本以开启 `L2::cache_hint`）。跳过安装时可使用演示模式。
+- `tela v0.5.19`：放在 `bin/tela/tela.exe`。如果缺少，启动器会询问是否从 GitHub 自动下载并校验；也可从 [官方 v0.5.19 Release](https://github.com/sfumato-ai/tela/releases/tag/v0.5.19) 手动下载（CUDA 13.0+ 驱动推荐 `cu134` 版本以开启 `L2::cache_hint`）。跳过安装时可使用演示模式。
 
 ## 快速开始
 
@@ -44,3 +44,11 @@ cd Los-TELA-WebUI
 ## 本地数据
 
 `outputs/`、`uploads/`、`bin/`、`data/` 和 `models/` 均被 Git 忽略，不会随仓库提交或推送。请自行备份需要保留的输出与配置。
+
+### 自动人脸遮罩与高清修脸
+
+- 在监视器选择已完成的图片或视频，点击「高清修脸」。也可以在「局部重绘 / 修脸」上传底图或原视频后点击「自动人脸遮罩与高清修脸」。
+- 点击「检测人脸」，拖动帧滑块检查人物轨迹。默认选择全部，点击脸框或勾选轨迹可调整。轨迹编号仅表示连续检测结果，遮挡、交叉和快速运动可能导致换号或串人。
+- 调整扩展和羽化，点击「生成并预览遮罩」。白色区域将重绘，黑色区域保留。可下载遮罩，或修改提示词和重绘幅度后点击「开始高清修脸」。新任务单独进入历史记录，原文件不变。
+- 本地 YuNet 使用 ONNX Runtime CPU 推理，依赖 FFmpeg 和 FFprobe。视频最多 60 秒，按 24 fps 取样，尺寸对齐 32 像素，帧数对齐 17k + 5。建议优先处理短镜头，非标准素材的输出尺寸或时长可能略变。生成的 PNG / MP4 遮罩保存在上传目录，预览也会写入文件。
+- 自动修脸使用当前采样设置并关闭步间缓存。素材类型和创作模式一致时沿用当前模型与 LoRA，否则使用对应类型默认模型。不会套用首尾帧、分镜、参考素材或链式超分。检测不到人脸时可继续使用原有手动遮罩流程。

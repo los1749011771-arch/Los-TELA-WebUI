@@ -180,3 +180,7 @@ Default `modelsDir`: `E:\ComfyUI-aki-v3\ComfyUI\models`
   - `server/tests/tela-args.test.ts`: Frame alignment (`17k+5`), 32px grid validation, `FL2VA` vs `Ref2VA` mutual exclusion, `sm_120` guardrail rejection of `w4a4` & `vae-video-dec=int4`, `--lora` formatting & `--lora none`.
   - `web/tests/math.test.ts`: Aspect ratio + MP → 32px-aligned `WxH` and duration ↔ `17k + 5` frame alignment math.
 - **Build Gate**: Both `npm test` (server & web), `tsc --noEmit`, and `vite build` must exit `0`.
+
+## 8. Windows 整合包分发
+
+后续制作、更新或验收 Los-TELA-WebUI 整合包时，先阅读并执行 [整合包分发方案](DISTRIBUTION.md)，按其中的依赖、隐私排除和全新环境验收清单检查发布包。

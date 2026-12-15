@@ -1,3 +1,4 @@
+import { samplingSteps, sceneLabels, sceneOptions, type Scene } from '../lib/presets';
 import { useState, type FormEvent } from 'react';
 import { ChevronDown, Clapperboard, Copy, Dices, Minus, Play, Plus, Square, Terminal } from 'lucide-react';
 import { errorMessage, samplers, type Config, type RenderMode, type RenderRequest, type SamplerType, type UploadedMedia } from '../api/client';
@@ -7,7 +8,7 @@ import { UploadSlot } from './UploadSlot';
 
 const modes = ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image'] as const;
 const samplerLabels: Record<SamplerType, string> = {
-  lcm: 'LCM', euler: 'Euler', piflow: 'PiFlow', res_multistep: 'Res 多步',
+  lcm: 'LCM', euler: 'Euler', piflow: 'PiFlow', res_2s: 'RES 2S (2阶RK)', res_multistep: 'Res 多步',
   er_sde: 'ER SDE', euler_ancestral: 'Euler 祖先', dpmpp_2m: 'DPM++ 2M',
   dpmpp_2m_sde: 'DPM++ 2M SDE', dpmpp_3m_sde: 'DPM++ 3M SDE',
 };
@@ -34,6 +35,8 @@ export interface Draft {
   frames: number;
   sampler: NonNullable<RenderRequest['sampler']>;
   steps: string;
+  knots?: string;
+  customScene?: boolean;
   cfg: string;
   seed: string;
   seedControl: SeedControl;
@@ -48,8 +51,10 @@ export interface Draft {
   shots?: Array<{ prompt: string; frames: number; seed: string; chain: boolean }>;
 }
 
-export function Composition({ draft, update, request, config, media, setMedia, onUploadBusy, uploading,
+export function Composition({ onFaceFix, scene, onScene, draft, update, request, config, media, setMedia, onUploadBusy, uploading,
   active, busy, ready, error, onReset, onRender, onCancel }: {
+  onFaceFix: (source: UploadedMedia) => void;
+  scene: Scene; onScene: (scene: Scene) => void;
   draft: Draft; update: (patch: Partial<Draft>) => void; request: RenderRequest; config?: Config;
   media: Media; setMedia: (slot: MediaSlot, items: UploadedMedia[]) => void; onUploadBusy: (delta: number) => void;
   uploading: boolean; active: boolean; busy: boolean; ready: boolean; error: string;
@@ -170,6 +175,8 @@ export function Composition({ draft, update, request, config, media, setMedia, o
             <summary>局部重绘 / 修脸 {media.canvas?.length ? <span className="status-pill">已添加底图</span> : null}</summary>
             <div className="stack disclosure-content">
               <UploadSlot {...slot('canvas')} label="底图 / 原视频 (Canvas)" kinds={image ? ['image'] : ['image', 'video']} />
+              <button type="button" disabled={!media.canvas?.[0] || uploading}
+                onClick={()=>{ if(media.canvas?.[0]) onFaceFix(media.canvas[0]); }}>自动人脸遮罩与高清修脸</button>
               <UploadSlot {...slot('mask')} label="遮罩 (Mask)" kinds={image ? ['image'] : ['image', 'video']} hint="白色重绘 · 黑色保留 · 灰色羽化" />
               <div className="fields three">
                 <label className="field"><span className="label">重绘幅度 (Denoise 0..1)</span><input name="denoise" type="number" min={0} max={1} step="any" value={draft.denoise ?? ''} onChange={event => update({ denoise: event.target.value })} /></label>
@@ -222,11 +229,25 @@ export function Composition({ draft, update, request, config, media, setMedia, o
 
         <section className="panel-section stack" aria-labelledby="sample-title">
           <h3 id="sample-title">采样参数</h3>
+          {!image && <div className="field">
+            <span className="label">场景预设</span>
+            <Segments label="场景预设" options={sceneOptions} labels={sceneLabels} value={scene} onChange={onScene} />
+            <small aria-live="polite">{scene === 'action' ? 'ER SDE · 15 步 · 单窗不重复 · 步间缓存已关闭'
+              : scene === 'balanced' ? 'LCM · 8 步 · 自动分窗 · 步间缓存已关闭'
+              : '保留当前参数，可继续调整采样、分窗和步间缓存。'}</small>
+          </div>}
           <div className="fields three">
             <Select label="采样器" value={draft.sampler} options={samplerOptions} onChange={sampler => update({ sampler })} />
-            <label className="field"><span className="label">步数</span><input name="steps" type="number" required min={1} value={draft.steps} onChange={event => update({ steps: event.target.value })} /></label>
+            <label className="field"><span className="label">步数</span><input name="steps" type="number" required={!draft.knots?.trim()} disabled={Boolean(draft.knots?.trim())} min={1} value={samplingSteps(draft)} onChange={event => update({ steps: event.target.value })} /></label>
             <label className="field"><span className="label">CFG</span><input name="cfg" type="number" required min={0} step="any" value={draft.cfg} onChange={event => update({ cfg: event.target.value })} /></label>
           </div>
+          <label className="field">
+            <span className="label">自定义 Sigma (knots){draft.knots?.trim() ? ` · ${samplingSteps(draft)} 步` : ''}</span>
+            <input name="knots" type="text" className="mono" autoComplete="off"
+              placeholder="留空按步数自动生成，例如：1, 0.99, 0.95, ..., 0"
+              value={draft.knots ?? ''} onChange={event => update({ knots: event.target.value })} />
+            {draft.knots?.trim() && <small>步数由 Sigma 决定，清空后可手动设置。</small>}
+          </label>
           <div className="fields two seed-fields">
             <div className="field"><label className="label" htmlFor="seed">Seed 随机种子</label>
               <div className="compound seed">

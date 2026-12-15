@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Download, Film, Image as ImageIcon, Monitor as MonitorIcon, Terminal, Trash2 } from 'lucide-react';
-import { errorMessage, type JobRecord } from '../api/client';
+import { Download, Film, Image as ImageIcon, Monitor as MonitorIcon, Sparkles, Terminal, Trash2 } from 'lucide-react';
+import { errorMessage, type JobRecord, type UpscalerModel } from '../api/client';
 import type { useJobStream } from '../api/useJobStream';
 import { formatRenderDuration, framesToSeconds } from '../lib/math';
 import { localizeStage } from '../lib/locale';
@@ -16,10 +16,13 @@ const statusLabels = {
   queued: '排队中', running: '生成中', completed: '已完成', failed: '已失败', cancelled: '已取消',
 } satisfies Record<JobRecord['status'], string>;
 
-export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, onDelete, onReuseSeed }: {
+export function Monitor({ onFaceFix, job, jobs, stream, width, height, loaded, upscaling, onSelect, onDelete, onReuseSeed, onUpscale }: {
   job?: JobRecord; jobs: JobRecord[]; stream: Stream; width: number; height: number; loaded: boolean;
+  upscaling?: boolean;
   onSelect: (id: string) => void; onDelete: (job: JobRecord) => void;
   onReuseSeed: (seed: number) => void;
+  onFaceFix: (job: JobRecord) => void;
+  onUpscale?: (job: JobRecord, model: UpscalerModel) => void;
 }) {
   const running = Boolean(job && isActive(job));
   const [clock, setClock] = useState(Date.now);
@@ -27,6 +30,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
   const [mediaError, setMediaError] = useState('');
   const [follow, setFollow] = useState(true);
   const [hover, setHover] = useState(false);
+  const [upscaleModel, setUpscaleModel] = useState<UpscalerModel>('relayvsr');
   const terminal = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const startedAt = job?.startedAt;
@@ -45,7 +49,7 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
     if (follow && !hover && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
   }, [stream.logs, follow, hover]);
 
-  const image = job?.request.mode === 'H3-Image';
+  const image = job?.request.mode === 'H3-Image' || Boolean(job?.outputFilename.toLowerCase().endsWith('.png'));
   const output = job?.status === 'completed' ? job.outputUrl : undefined;
   const preview = running ? stream.preview : undefined;
   const progress = stream.progress?.progress ?? job?.progress ?? 0;
@@ -112,7 +116,23 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
         </>}
         {renderDuration !== undefined && <span className="whitespace-nowrap">耗时 {renderDuration}</span>}
       </div>
-      {output && job && <a className="button small" href={output} download={job.outputFilename}><Download aria-hidden="true" /> 下载成片</a>}
+      {output && job && <div className="monitor-actions">
+        {onUpscale && <div className="upscale-inline">
+          <select aria-label="一键超分模型" value={upscaleModel} disabled={running || upscaling}
+            onChange={event => setUpscaleModel(event.target.value as UpscalerModel)}>
+            <option value="relayvsr">RelayVSR 2x</option>
+            <option value="relayvsr-x4">RelayVSR 4x</option>
+            <option value="seedvr2">SeedVR2 2x</option>
+            <option value="seedvr2-7b">SeedVR2 7B</option>
+          </select>
+          <button type="button" className="small primary-outline" disabled={running || upscaling}
+            onClick={() => onUpscale(job, upscaleModel)}>
+            <Sparkles aria-hidden="true" /> {upscaling ? '正在提交…' : '一键超分'}
+          </button>
+        </div>}
+        <button type="button" className="small" onClick={()=>onFaceFix(job)}>高清修脸</button>
+        <a className="button small" href={output} download={job.outputFilename}><Download aria-hidden="true" /> 下载成片</a>
+      </div>}
     </div>
     <details className="log-drawer disclosure" ref={details} onToggle={() => {
       if (details.current?.open && follow && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
@@ -138,11 +158,11 @@ export function Monitor({ job, jobs, stream, width, height, loaded, onSelect, on
             <button type="button" className="history-select" aria-pressed={job?.id === item.id} onClick={() => onSelect(item.id)}
               title={item.request.prompt} aria-label={`查看 ${item.request.mode} 生成记录：${item.request.prompt}`}
               aria-description={itemDuration === undefined ? undefined : `生成耗时 ${itemDuration}`}>
-              {item.outputUrl && item.request.mode === 'H3-Image'
+              {item.outputUrl && (item.request.mode === 'H3-Image' || item.outputFilename.toLowerCase().endsWith('.png'))
                 ? <img width={48} height={34} loading="lazy" src={item.outputUrl} alt="" />
                 : item.outputUrl && index < 6
                   ? <video className="film-preview" preload="metadata" src={item.outputUrl + '#t=0.01'} width={48} height={34} aria-hidden="true" tabIndex={-1} />
-                  : item.request.mode === 'H3-Image' ? <ImageIcon aria-hidden="true" /> : <Film aria-hidden="true" />}
+                  : (item.request.mode === 'H3-Image' || item.outputFilename.toLowerCase().endsWith('.png')) ? <ImageIcon aria-hidden="true" /> : <Film aria-hidden="true" />}
               <span><strong>{item.request.mode}</strong><small className="tabular-nums">{historyTime}{itemDuration !== undefined && ` · ${itemDuration}`}</small></span>
             </button>
             <button type="button" className="icon-button history-delete" disabled={isActive(item)} aria-label={`删除 ${item.request.mode} 历史记录`}

@@ -184,6 +184,7 @@ describe('CLI preview', () => {
     expect(preview).toContain('--canvas D:/uploads/canvas.png');
     expect(preview).toContain('--mask D:/uploads/mask.png:invert:grow=0:feather=16');
     expect(preview).toContain('--denoise 0.4 --diff-diffusion off --facefix --shots');
+    expect(preview).not.toContain('--prompt ');
     expect(preview).toContain('--refmod D:/data/refmods/hero.safetensors:1:2');
   });
 });

@@ -1,3 +1,4 @@
+import { applyScene, currentScene, samplingSteps } from '../src/lib/presets';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { samplers, type UploadedMedia } from '../src/api/client';
 import { MAX_SEED, seedControls, windowPresets } from '../src/lib/math';
@@ -27,6 +28,23 @@ const audio: UploadedMedia = {
 const stylePath = 'D:/models/style.safetensors';
 
 describe('workbench storage', () => {
+  it('applies scene parameters, detects edits and restores an explicit custom choice', () => {
+    const action = applyScene({ ...fallback, acceleration: { ...fallback.acceleration, spark: 'on' } }, 'action');
+    expect(currentScene(fallback)).toBe('balanced');
+    expect(action.draft).toMatchObject({ sampler: 'er_sde', cfg: '1', steps: '15', seed: '19' });
+    expect(samplingSteps(action.draft)).toBe('15');
+    expect(action.acceleration).toMatchObject({ spark: 'on', windowPreset: 'single', stepCache: 'off' });
+    saveWorkbenchState(action);
+    expect(currentScene(loadWorkbenchState(fallback))).toBe('action');
+    expect(currentScene({ ...action, acceleration: { ...action.acceleration, stepCache: 'tea' } })).toBe('custom');
+    const edited = { ...action.draft, knots: '1, 0.5, 0' };
+    expect(samplingSteps(edited)).toBe('2');
+    expect(currentScene({ ...action, draft: edited })).toBe('custom');
+    saveWorkbenchState(applyScene(action, 'custom'));
+    expect(currentScene(loadWorkbenchState(fallback))).toBe('custom');
+    expect(applyScene(action, 'balanced').draft).toMatchObject({ knots: '', sampler: 'lcm', steps: '8' });
+  });
+
   const entries = new Map<string, string>();
 
   beforeEach(() => {

@@ -1,15 +1,16 @@
 import type {
-  Config, DoctorResponse, JobRecord, MediaKind, RenderRequest, ScannedModels, SseEvent,
+  Config, DoctorResponse, JobRecord, MediaKind, RenderRequest, ScannedModels, SseEvent, UpscalerOptions, VramBudget,
 } from '../../../server/src/types';
 
 import { localizeError } from '../lib/locale';
 
 export { localizeError as errorMessage };
-export { samplers } from '../../../server/src/types';
+export { samplers, upscalerModels } from '../../../server/src/types';
 
 export type {
   Config, DoctorResponse, JobRecord, LoraSelection, MediaKind, ModelAsset, ModelDefaults,
-  RenderMode, RenderRequest, SamplerType, ScannedModels, SseEvent, VramBudget,
+  RenderMode, RenderRequest, SamplerType, ScannedModels, SseEvent, UpscalerColorFix,
+  UpscalerModel, UpscalerOptions, UpscalerQuant, VramBudget,
   MaskOptions, StoryboardShot, RefModSelection, RefModAsset, RefModMediaMeta, RefModMeta, CreateRefModPayload, UpdateRefModPayload,
 } from '../../../server/src/types';
 
@@ -74,6 +75,10 @@ const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
 const eventTypes = ['log', 'progress', 'preview', 'status', 'done', 'error'] as const satisfies readonly SseEvent['type'][];
 
 export const api = {
+  scanFaces: (source: {jobId?: string; filename?: string}, signal: AbortSignal) =>
+    request<import('../../../server/src/types').FaceScan>('/face-mask', { ...json('POST', source), signal }),
+  faceMask: (options: {scanId:string; ids:number[]; expand:number; feather:number}, signal:AbortSignal) =>
+    request<{absPath:string; url:string}>('/face-mask', { ...json('POST', options), signal }),
   health: () => request<Health>('/health'),
   doctor: () => request<DoctorResponse>('/doctor'),
   config: () => request<Config>('/config'),
@@ -98,10 +103,13 @@ export const api = {
   },
   jobs: () => request<{ jobs: JobRecord[] }>('/jobs'),
   render: (payload: RenderRequest) => request<{ job: JobRecord }>('/jobs', json('POST', payload)),
+  upscaleJob: (id: string, payload: { upscaler: UpscalerOptions; vramBudget?: VramBudget }) =>
+    request<{ job: JobRecord }>(`${jobPath(id)}/upscale`, json('POST', payload)),
   cancel: (id: string) => request<{ job: JobRecord }>(`${jobPath(id)}/cancel`, { method: 'POST' }),
   deleteJob: (id: string, deleteOutput = false) =>
     request<void>(`${jobPath(id)}?deleteOutput=${deleteOutput}`, { method: 'DELETE' }),
   freeVram: () => request<VramResult>('/vram/free', { method: 'POST' }),
+  shutdown: () => request<{ ok: boolean; message: string }>('/system/shutdown', { method: 'POST' }),
   stream(id: string, receive: (event: SseEvent) => void, onConnection: (connected: boolean) => void) {
     const source = new EventSource(`/api${jobPath(id)}/stream`);
     source.onopen = () => onConnection(true);

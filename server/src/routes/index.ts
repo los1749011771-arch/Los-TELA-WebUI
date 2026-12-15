@@ -5,6 +5,8 @@ import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
+import { scanFaces, encodeMask } from '../faces.js';
+import type { FaceScan } from '../types.js';
 import { modelCatalog } from '../catalog.js';
 import { type ConfigStore, hasCode, InputError, isObject, standaloneModelsDir } from '../config.js';
 import { type JobQueue } from '../jobs.js';
@@ -12,7 +14,7 @@ import { serveManager } from '../serve.js';
 import { engineState, freeVram, getTelaVersion, isServeRunning, runDoctor } from '../runner.js';
 import { h3ModelSubdirs, modelCategories, scanModels } from '../scanner.js';
 import { buildUploadFilename, writableStoragePath } from '../storage.js';
-import { mediaKind } from '../tela-args.js';
+import { mediaKind, parseUpscaler } from '../tela-args.js';
 import { createRefMod, deleteRefMod, listRefMods, updateRefMod } from '../refmods.js';
 
 const uploadLimit = 512 * 1024 * 1024;
@@ -95,7 +97,50 @@ async function regularMediaRoot(directory: string, filename: string): Promise<st
 
 export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, jobs: JobQueue): void {
   const streams = new Set<() => void>();
+  const scans = new Map<string,FaceScan>();
+  let processing: AbortController | undefined;
+  app.post<{ Body: unknown }>('/api/face-mask', async (request, reply) => {
+    const body = request.body;
+    if (!isObject(body)) throw new InputError('请指定待处理素材。');
+    if (processing) throw new InputError('正在处理另一份遮罩，请稍后再试。');
+    const task = processing = new AbortController();
+    const stop = () => task.abort();
+    reply.raw.once('close', stop);
+    const config = configStore.get();
+    try {
+      if (typeof body.scanId === 'string') {
+        const scan = scans.get(body.scanId);
+        if (!scan) throw new InputError('检测记录已失效，请重新检测。');
+        const { ids, expand, feather } = body;
+        if (!Array.isArray(ids) || !ids.every(Number.isSafeInteger) ||
+          typeof expand !== 'number' || !Number.isInteger(expand) || expand<0 || expand>100 ||
+          typeof feather !== 'number' || !Number.isInteger(feather) || feather<0 || feather>64)
+          throw new InputError('遮罩参数无效。');
+        const chosen = new Set<number>(ids);
+        if (!scan.boxes.some(row=>row.some(face=>chosen.has(face.id)))) throw new InputError('请至少选择一条有效的人脸轨迹。');
+        return await encodeMask(scan, chosen, expand, feather, config, task.signal);
+      }
+      const job = typeof body.jobId === 'string' ? jobs.get(body.jobId) : undefined;
+      const fromJob = job?.status === 'completed' && outputName.test(job.outputFilename);
+      const filename = fromJob ? job.outputFilename : typeof body.filename === 'string' && uploadName.test(body.filename) ? body.filename : '';
+      const kind = mediaKind(filename);
+      const root = filename && await regularMediaRoot(fromJob ? dirname(job.outputPath) : config.uploadsDir, filename);
+      if (!root || (kind !== 'image' && kind !== 'video')) throw new InputError('请使用已上传的图片、视频或已完成的成片。');
+      const scan = await scanFaces(join(root,filename), kind==='image', task.signal);
+      if (scans.size>=4) scans.delete(scans.keys().next().value!);
+      scans.set(scan.id,scan);
+      return scan;
+    } catch (error) {
+      if (error instanceof InputError) throw error;
+      request.log.warn({err:error}, 'Face mask failed');
+      throw new InputError('人脸处理失败，请检查素材、FFmpeg、FFprobe 和本地检测模型。');
+    } finally {
+      reply.raw.off('close',stop);
+      processing = undefined;
+    }
+  });
   app.addHook('preClose', async () => {
+    processing?.abort();
     for (const close of streams) close();
     await jobs.close();
     await serveManager.stop();
@@ -226,6 +271,31 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
     const job = await jobs.enqueue(request.body, configStore.get());
     return reply.code(201).send({ job });
   });
+  app.post<{ Params: { id: string }; Body: unknown }>('/api/jobs/:id/upscale', async (request, reply) => {
+    const source = jobs.get(request.params.id);
+    if (!source) return reply.callNotFound();
+    if (source.status !== 'completed') throw new InputError('Only completed jobs can be upscaled');
+    const config = configStore.get();
+    if (!(await regularMediaRoot(config.outputsDir, source.outputFilename))) {
+      throw new InputError('Source output file is missing');
+    }
+    const body = isObject(request.body) ? request.body : {};
+    const upscaler = parseUpscaler(body.upscaler ?? (body.model !== undefined ? body : { model: 'relayvsr' }));
+    const scale = upscaler.scale ?? (upscaler.model === 'relayvsr-x4' ? 4 : 2);
+    const job = await jobs.enqueue({
+      mode: 'Upscale',
+      prompt: source.request.prompt,
+      width: source.request.width * scale,
+      height: source.request.height * scale,
+      frames: source.request.frames,
+      upscaleInput: source.outputPath,
+      upscaler,
+      ...(body.vramBudget !== undefined ? { vramBudget: body.vramBudget } : source.request.vramBudget ? { vramBudget: source.request.vramBudget } : {}),
+      ...(body.crf !== undefined ? { crf: body.crf } : source.request.crf !== undefined ? { crf: source.request.crf } : {}),
+      ...(body.pixFmt !== undefined ? { pixFmt: body.pixFmt } : source.request.pixFmt ? { pixFmt: source.request.pixFmt } : {}),
+    }, config);
+    return reply.code(201).send({ job });
+  });
   app.get('/api/jobs', () => ({ jobs: jobs.list() }));
 
   app.get<{ Params: { id: string } }>('/api/jobs/:id/stream', (request, reply) => {
@@ -285,5 +355,14 @@ export function registerRoutes(app: FastifyInstance, configStore: ConfigStore, j
     if (jobs.activeJobId) return reply.code(409).send({ ok: false, freedAt: null, message: 'A render is active' });
     const result = await freeVram(configStore.get());
     return reply.code(result.ok ? 200 : 502).send(result);
+  });
+
+  app.post('/api/system/shutdown', async (_request, reply) => {
+    if (!process.env.VITEST) {
+      setTimeout(() => {
+        void app.close().finally(() => process.exit(0));
+      }, 150).unref();
+    }
+    return reply.send({ ok: true, message: 'Shutting down Tela WebUI' });
   });
 }

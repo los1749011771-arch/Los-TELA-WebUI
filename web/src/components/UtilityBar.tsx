@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Activity, CircuitBoard, FolderCog, Settings2, Zap } from 'lucide-react';
+import { Activity, CircuitBoard, FolderCog, Power, Settings2, Zap } from 'lucide-react';
 import { errorMessage, type Config, type DoctorResponse, type Health } from '../api/client';
 import { localizeScanWarning } from '../lib/locale';
 import { clearFieldError, localizeInvalidField, Modal, Select } from './controls';
@@ -15,9 +15,9 @@ function hardwareName(diagnostics: unknown) {
   return [gpu.name.replace(/^NVIDIA GeForce /, ''), architecture].filter(Boolean).join(' · ');
 }
 
-export function UtilityBar({ health, doctor, doctorError, locked, onSettings, onModelSetup, onRelease }: {
+export function UtilityBar({ health, doctor, doctorError, locked, onSettings, onModelSetup, onRelease, onShutdown }: {
   health?: Health; doctor?: DoctorResponse; doctorError: boolean; locked: boolean;
-  onSettings: () => void; onModelSetup: () => void; onRelease: () => Promise<string>;
+  onSettings: () => void; onModelSetup: () => void; onRelease: () => Promise<string>; onShutdown: () => void;
 }) {
   const [release, setRelease] = useState<{ text: string; error?: boolean }>({ text: '' });
   const [pending, setPending] = useState(false);
@@ -51,6 +51,9 @@ export function UtilityBar({ health, doctor, doctorError, locked, onSettings, on
       </button>
       <button type="button" className="release" disabled={locked || pending} onClick={() => void releaseVram()}>
         <Zap aria-hidden="true" />{pending ? '正在释放…' : '释放显存'}
+      </button>
+      <button type="button" className="shutdown" aria-label="结束进程" onClick={onShutdown}>
+        <Power aria-hidden="true" /><span>结束进程</span>
       </button>
       <div className="utility-feedback" role="status">
         {release.text && <span className={release.error ? 'banner error' : 'banner success'}>{release.text}</span>}

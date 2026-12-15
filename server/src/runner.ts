@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ensureTelaModelsBridge } from './bridge.js';
 import { errorMessage, isObject } from './config.js';
 import { createPreviewStream, rgbPreview } from './preview-stream.js';
-import { modelCategories, scanModels } from './scanner.js';
+import { modelCategories, resolveUpscalerAssets, scanModels } from './scanner.js';
 import { canUseResidentServe, serveManager } from './serve.js';
 import { buildRenderArgs, mediaKind } from './tela-args.js';
 import { writableStoragePath } from './storage.js';
@@ -80,6 +80,7 @@ export async function getTelaVersion(config: Config): Promise<string | null> {
 
 const renderStages = [
   [/\b(?:evicted\s+text_encoder|dit_stream)\b/i, 10, 'Preparing diffusion'],
+  [/\b(?:upscal(?:e|er|ing)|relayvsr|seedvr2)\b/i, 95, 'Upscaling output'],
   [/^decode$|\b(?:vae-decode|video_vae)\b/i, 93, 'Decoding output'],
   [/\bmux\b/i, 97, 'Writing output'],
   [/^encode$|\b(?:text[-_]encoder|text_weights)\b/i, 7, 'Encoding prompt'],
@@ -183,7 +184,7 @@ function mockPreview(width: number, height: number, fraction: number) {
 }
 
 async function runMock(job: JobRecord, signal: AbortSignal, emit: (event: RunnerEvent) => void, log: LineListener): Promise<void> {
-  const { width, height, frames, mode, steps = 8, crf = 18, pixFmt = 'yuv420p' } = job.request;
+  const { width, height, frames, mode, steps = 8, crf = 18, pixFmt = 'yuv420p', upscaler, upscaleInput } = job.request;
   const stage = async (line: string, step?: number) => {
     signal.throwIfAborted();
     log(line, 'stdout');
@@ -193,17 +194,26 @@ async function runMock(job: JobRecord, signal: AbortSignal, emit: (event: Runner
     await delay(65, undefined, { signal });
   };
   await stage('[init] sfumato - tela mock render');
-  await stage('[text-encoder] Encoding prompt');
-  const updates = Math.min(steps, 24);
-  for (let index = 0; index < updates; index++) {
-    const step = updates === 1 ? 1 : 1 + Math.round(index * (steps - 1) / (updates - 1));
-    await stage(`[dit-step ${step}/${steps}] Sampling`, step);
+  if (mode === 'Upscale') {
+    await stage(`[upscaler] Upscaling with ${upscaler?.model ?? 'relayvsr'}`);
+  } else {
+    await stage('[text-encoder] Encoding prompt');
+    const updates = Math.min(steps, 24);
+    for (let index = 0; index < updates; index++) {
+      const step = updates === 1 ? 1 : 1 + Math.round(index * (steps - 1) / (updates - 1));
+      await stage(`[dit-step ${step}/${steps}] Sampling`, step);
+    }
+    await stage('[vae-decode] Decoding output');
+    if (upscaler) await stage(`[upscaler] Upscaling with ${upscaler.model}`);
   }
-  await stage('[vae-decode] Decoding output');
   await stage('[mux] Writing output');
-  const input = `testsrc2=size=${width}x${height}:rate=24`;
+  const scale = upscaler ? (upscaler.scale ?? (upscaler.model === 'relayvsr-x4' ? 4 : 2)) : 1;
+  const outWidth = mode === 'Upscale' ? width : width * scale;
+  const outHeight = mode === 'Upscale' ? height : height * scale;
+  const isImage = mode === 'H3-Image' || (mode === 'Upscale' && Boolean(upscaleInput) && mediaKind(upscaleInput!) === 'image');
+  const input = `testsrc2=size=${outWidth}x${outHeight}:rate=24`;
   const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-n', '-f', 'lavfi', '-i', input];
-  if (mode === 'H3-Image') {
+  if (isImage) {
     args.push('-frames:v', '1', '-c:v', 'png', '-threads', '1', '-update', '1');
   } else {
     if (job.request.audio !== 'none') {
@@ -221,11 +231,11 @@ async function runCliRender(request: RenderRequest, config: Config, effectiveMod
   signal: AbortSignal, emit: (event: RunnerEvent) => void, log: LineListener): Promise<void> {
   const temporary = await mkdtemp(join(tmpdir(), 'tela-prompts-'));
   try {
-    const promptFile = join(temporary, 'prompt.txt');
-    const negativePromptFile = join(temporary, 'negative.txt');
-    await writeFile(promptFile, request.prompt.trim() ? request.prompt : request.shots?.[0]?.prompt ?? '', 'utf8');
-    if (request.negativePrompt) await writeFile(negativePromptFile, request.negativePrompt, 'utf8');
     const shotsFile = request.shots?.length ? join(temporary, 'shots.json') : undefined;
+    const promptFile = shotsFile ? undefined : join(temporary, 'prompt.txt');
+    const negativePromptFile = join(temporary, 'negative.txt');
+    if (promptFile) await writeFile(promptFile, request.prompt, 'utf8');
+    if (request.negativePrompt) await writeFile(negativePromptFile, request.negativePrompt, 'utf8');
     if (shotsFile) await writeFile(shotsFile, JSON.stringify(buildShotsJson(request)), 'utf8');
     const args = buildRenderArgs(request, { ...config, modelsDir: effectiveModelsDir }, { outputPath: job.outputPath, promptFile, negativePromptFile, shotsFile });
     let lastStderr = '';
@@ -265,7 +275,7 @@ export async function runRender(
     await runMock(job, signal, emit, log);
   } else {
     const models = await scanModels(config.modelsDir);
-    const isImage = job.request.mode === 'H3-Image';
+    const isImage = job.request.mode === 'H3-Image' || job.request.mode === 'Upscale';
     const defaults = isImage ? models.defaults.image : models.defaults.video;
     const candidates = models.checkpoints.filter(model => model.group === 'video');
     const mode = job.request.mode.toLowerCase();
@@ -277,6 +287,7 @@ export async function runRender(
       videoVae: job.request.videoVae ?? defaults.videoVae,
       audioVae: job.request.audioVae ?? defaults.audioVae,
       imageVae: job.request.imageVae ?? defaults.imageVae,
+      upscaler: job.request.upscaler ? await resolveUpscalerAssets(config.modelsDir, job.request.upscaler) : undefined,
     };
     const effectiveModelsDir = await ensureTelaModelsBridge(config.modelsDir);
     const outcome = config.residentEngine && canUseResidentServe(request)

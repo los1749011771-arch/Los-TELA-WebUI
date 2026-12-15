@@ -20,7 +20,8 @@ function isAudioMode(audio: string | undefined) {
 }
 
 export function canUseResidentServe(request: RenderRequest): boolean {
-  return request.mode !== 'H3-Image' && !request.shots?.length && !request.refmods?.length &&
+  return request.mode !== 'H3-Image' && request.mode !== 'Upscale' && !request.upscaler && !request.swigluQuant &&
+    !request.knots && !request.shots?.length && !request.refmods?.length &&
     !request.canvas && !request.mask && !request.facefix && request.denoise === undefined &&
     request.diffDiffusion === undefined && !request.refs?.some(ref => ref.size) &&
     (request.audio === undefined || isAudioMode(request.audio));

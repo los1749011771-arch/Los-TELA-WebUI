@@ -135,4 +135,32 @@ describe('render arguments', () => {
     expect(() => args({ refmods: [{ absPath: path, strength: 1.1 }] })).toThrow(/strength/);
     expect(() => args({ refmods: [{ absPath: resolve('bad.png') }] })).toThrow(/safetensors/);
   });
+
+  it('supports res_2s sampler, chained upscaler, swigluQuant, and standalone Upscale mode', () => {
+    const chained = args({
+      sampler: 'res_2s',
+      swigluQuant: 'off',
+      upscaler: { model: 'relayvsr', scale: 2, quant: 'int8', detail: 0.8, interval: 15 },
+    });
+    expect(values(chained, '--sampler')).toEqual(['res_2s']);
+    expect(values(chained, '--swiglu-quant')).toEqual(['off']);
+    expect(values(chained, '--upscaler')).toEqual(['relayvsr:x2:quant=int8:detail=0.8:interval=15']);
+
+    const videoIn = resolve('clip.mp4');
+    const standalone = args({ mode: 'Upscale', prompt: '', upscaleInput: videoIn, upscaler: { model: 'seedvr2-7b', quant: 'bf16', colorFix: 'wavelet' } });
+    expect(values(standalone, '-i')).toEqual([videoIn]);
+    expect(values(standalone, '--upscaler')).toEqual(['seedvr2-7b:quant=bf16:color-fix=wavelet']);
+    expect(standalone).not.toContain('--prompt');
+    expect(() => args({ mode: 'Upscale', prompt: '', upscaleInput: audio, upscaler: { model: 'relayvsr' } })).toThrow(/image or video/);
+
+    const customKnots = args({ steps: 20, knots: '1, 0.99, 0.975, 0' });
+    expect(values(customKnots, '--knots')).toEqual(['1,0.99,0.975,0']);
+    expect(customKnots).not.toContain('--steps');
+    expect(() => args({ knots: '1, 0.5, 0.8, 0' })).toThrow(/strictly decreasing/);
+    expect(() => args({ knots: '1, 0.5, 0.1' })).toThrow(/end with 0/);
+
+    const storyboard = args({ prompt: 'Top-level prompt should be omitted', shots: [{ prompt: 'Shot one', frames: 22 }, { prompt: 'Shot two', frames: 39 }] });
+    expect(values(storyboard, '--shots')).toEqual([`@${files.shotsFile}`]);
+    expect(storyboard).not.toContain('--prompt');
+  });
 });

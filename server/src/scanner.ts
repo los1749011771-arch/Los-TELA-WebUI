@@ -1,7 +1,7 @@
 import { lstat, open, readdir } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { errorMessage, hasCode } from './config.js';
-import type { ModelCategory, ModelDefaults, ModelGroup, ScannedModels } from './types.js';
+import type { ModelCategory, ModelDefaults, ModelGroup, ScannedModels, UpscalerOptions } from './types.js';
 
 export const modelCategories = ['checkpoints', 'textEncoders', 'videoVaes', 'audioVaes', 'imageVaes', 'loras'] as const;
 
@@ -151,4 +151,71 @@ export async function scanModels(modelsDir: string): Promise<ScannedModels> {
   }
   models.defaults = { video: await selectDefaults(models, 'video'), image: await selectDefaults(models, 'image') };
   return models;
+}
+
+async function listSafetensors(directory: string): Promise<string[]> {
+  const results: string[] = [];
+  const visit = async (current: string): Promise<void> => {
+    try {
+      const entries = await readdir(current, { withFileTypes: true });
+      for (const entry of entries) {
+        const absPath = join(current, entry.name);
+        if (entry.isDirectory()) await visit(absPath);
+        else if (entry.isFile() && entry.name.toLowerCase().endsWith('.safetensors')) results.push(absPath);
+      }
+    } catch {
+      // Missing or unreadable subdir is ignored for optional upscaler discovery.
+    }
+  };
+  await visit(directory);
+  return results.sort();
+}
+
+export async function resolveUpscalerAssets(modelsDir: string, upscaler: UpscalerOptions): Promise<UpscalerOptions> {
+  const base = resolve(modelsDir);
+  const modelKey = upscaler.model.toLowerCase();
+  const isRelay = modelKey.startsWith('relayvsr');
+  const isSeed = modelKey.startsWith('seedvr2');
+  if (!isRelay && !isSeed) return upscaler;
+
+  const [checkpoints, vaes, seedAssets] = await Promise.all([
+    listSafetensors(join(base, 'diffusion_models')),
+    listSafetensors(join(base, 'vae')),
+    isSeed ? listSafetensors(join(base, 'SEEDVR2')) : [],
+  ]);
+
+  let resolvedModel = upscaler.model;
+  let resolvedVae = upscaler.vae;
+  if (isRelay) {
+    const scaleTag = modelKey === 'relayvsr-x4' || upscaler.scale === 4 ? /x4/i : /x2/i;
+    const ckpt = checkpoints.find(p => /relayvsr/i.test(p) && !/vae/i.test(p) && scaleTag.test(p))
+      ?? checkpoints.find(p => /relayvsr/i.test(p) && !/vae/i.test(p));
+    if (ckpt) resolvedModel = ckpt;
+    if (!resolvedVae) {
+      resolvedVae = vaes.find(p => /relayvsr/i.test(p) && scaleTag.test(p))
+        ?? vaes.find(p => /relayvsr/i.test(p));
+    }
+  } else if (isSeed) {
+    const candidates = [...seedAssets, ...checkpoints].filter(path => {
+      const filename = basename(path);
+      return /seedvr2/i.test(filename) && !/vae/i.test(filename);
+    });
+    const is7b = (path: string) => /7b/i.test(basename(path));
+    const standardModels = candidates.filter(path => !is7b(path));
+    const ckpt = modelKey === 'seedvr2-7b'
+      ? candidates.find(is7b)
+      : standardModels.find(path => /3b.*fp16/i.test(basename(path))) ?? standardModels[0] ?? candidates[0];
+    if (ckpt) {
+      resolvedModel = ckpt;
+      resolvedVae ??= seedAssets.find(path => /^(?:seedvr2_)?ema_vae_fp16\.safetensors$/i.test(basename(path)))
+        ?? seedAssets.find(path => /vae/i.test(basename(path)))
+        ?? vaes.find(path => /seedvr2/i.test(path));
+      return { ...upscaler, model: resolvedModel, scale: upscaler.scale ?? 2, ...(resolvedVae ? { vae: resolvedVae } : {}) };
+    }
+  }
+  return {
+    ...upscaler,
+    model: resolvedModel,
+    ...(resolvedVae ? { vae: resolvedVae } : {}),
+  };
 }

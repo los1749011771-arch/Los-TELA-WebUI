@@ -31,26 +31,38 @@ function Save-TelaAsset([string]$assetUrl, [string]$destination) {
 }
 
 function Install-TelaEngine {
-    $releaseBase = 'https://github.com/sfumato-ai/tela/releases/download/v0.5.18/'
-    $archiveName = 'tela-windows-x86_64.zip'
+    $releaseBase = 'https://github.com/sfumato-ai/tela/releases/download/v0.5.19/'
+    $archiveName = 'tela-windows-x86_64-cu128.zip'
+    $nvidiaSmi = Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($nvidiaSmi) {
+        $smiOutput = (& $nvidiaSmi.Source 2>$null) -join "`n"
+        if ($smiOutput -match 'CUDA Version:\s*(\d+)\.(\d+)') {
+            $cudaMajor = [int]$Matches[1]
+            $cudaMinor = [int]$Matches[2]
+            if ($cudaMajor -gt 13 -or ($cudaMajor -eq 13 -and $cudaMinor -ge 0)) {
+                $archiveName = 'tela-windows-x86_64-cu134.zip'
+            }
+        }
+    }
     $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('los-tela-' + [guid]::NewGuid().ToString('N'))
     $archive = Join-Path $tempDir $archiveName
     $sums = Join-Path $tempDir 'SHA256SUMS.txt'
     $extracted = Join-Path $tempDir 'extracted'
     try {
         New-Item -Path $tempDir -ItemType Directory -Force | Out-Null
-        Write-Host '正在下载 tela v0.5.18 及 SHA256 校验文件……'
+        Write-Host "正在下载 tela v0.5.19 ($archiveName) 及 SHA256 校验文件……"
         Save-TelaAsset ($releaseBase + $archiveName) $archive
         Save-TelaAsset ($releaseBase + 'SHA256SUMS.txt') $sums
 
         $expectedHash = $null
+        $escapedArchive = [regex]::Escape($archiveName)
         foreach ($line in Get-Content -LiteralPath $sums) {
-            if ($line -match '^([A-Fa-f0-9]{64})\s+\*?tela-windows-x86_64\.zip\s*$') {
+            if ($line -match "^([A-Fa-f0-9]{64})\s+\*?$escapedArchive\s*$") {
                 $expectedHash = $Matches[1]
                 break
             }
         }
-        if (!$expectedHash) { throw 'SHA256SUMS.txt 中未找到 tela-windows-x86_64.zip 的校验值。' }
+        if (!$expectedHash) { throw "SHA256SUMS.txt 中未找到 $archiveName 的校验值。" }
         $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($actualHash -ine $expectedHash) { throw '下载文件的 SHA256 校验失败。' }
 
@@ -68,7 +80,7 @@ function Install-TelaEngine {
         if (!(Test-Path -LiteralPath (Join-Path $installDir 'tela.exe') -PathType Leaf)) {
             throw '安装后未找到 bin\tela\tela.exe。'
         }
-        Write-Host 'tela v0.5.18 已完成下载、SHA256 校验和安装。' -ForegroundColor Green
+        Write-Host "tela v0.5.19 ($archiveName) 已完成下载、SHA256 校验和安装。" -ForegroundColor Green
     } finally {
         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -100,14 +112,14 @@ try {
 
     if (!(Test-Path -LiteralPath 'bin\tela\tela.exe' -PathType Leaf)) {
         do {
-            $downloadChoice = Read-Host '未检测到推理引擎 bin\tela\tela.exe（不安装将仅以演示模式运行）。是否现在自动从 GitHub 下载 tela v0.5.18 并校验安装？[Y/n]'
+            $downloadChoice = Read-Host '未检测到推理引擎 bin\tela\tela.exe（不安装将仅以演示模式运行）。是否现在自动从 GitHub 下载 tela v0.5.19 并校验安装？[Y/n]'
         } while ($downloadChoice -notmatch '^(?:[YyNn])?$')
         if ($downloadChoice -eq '' -or $downloadChoice -match '^[Yy]$') {
             try {
                 Install-TelaEngine
             } catch {
                 Write-Host "引擎下载或安装失败：$($_.Exception.Message)" -ForegroundColor Yellow
-                Write-Host '可手动下载：https://github.com/sfumato-ai/tela/releases/tag/v0.5.18' -ForegroundColor Yellow
+                Write-Host '可手动下载：https://github.com/sfumato-ai/tela/releases/tag/v0.5.19' -ForegroundColor Yellow
                 do {
                     $mockChoice = Read-Host '是否继续以演示模式启动？[Y/n]'
                 } while ($mockChoice -notmatch '^(?:[YyNn])?$')
@@ -122,7 +134,8 @@ try {
     $serverEntry = 'server/dist/src/index.js'
     $buildEntries = @{ server = $serverEntry; web = 'web/dist/index.html' }
     foreach ($project in @('server', 'web')) {
-        if (!(Test-Path -LiteralPath "$project/node_modules" -PathType Container)) {
+        if (!(Test-Path -LiteralPath "$project/node_modules" -PathType Container) -or
+            ($project -eq 'server' -and !(Test-Path -LiteralPath 'server/node_modules/onnxruntime-node/package.json'))) {
             Write-Host "正在安装 $project 依赖……"
             Invoke-Npm $project @('ci')
         }

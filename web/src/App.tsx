@@ -1,9 +1,11 @@
+import { applyScene, currentScene, samplingSteps } from './lib/presets';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   api, errorMessage, type Config, type DoctorResponse, type Health, type JobRecord,
-  type ModelDefaults, type RefModAsset, type RenderRequest, type ScannedModels,
+  type ModelDefaults, type RefModAsset, type RenderRequest, type ScannedModels, type UpscalerModel,
 } from './api/client';
 import { useJobStream } from './api/useJobStream';
+import { FaceFixModal, type FaceSource } from './components/FaceFixModal';
 import { Composition } from './components/Composition';
 import { Modal } from './components/controls';
 import { ModelSetupModal } from './components/ModelSetupModal';
@@ -45,9 +47,14 @@ export default function App() {
   const [settings, setSettings] = useState<Config>();
   const [setupOpen, setSetupOpen] = useState(false);
   const [standaloneDir, setStandaloneDir] = useState(loadStandaloneDir);
+  const [faceSource,setFaceSource] = useState<FaceSource>();
   const [deleting, setDeleting] = useState<JobRecord>();
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [shutdownOpen, setShutdownOpen] = useState(false);
+  const [shutdownBusy, setShutdownBusy] = useState(false);
+  const [shutdownDone, setShutdownDone] = useState(false);
+  const [shutdownError, setShutdownError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connectionError, setConnectionError] = useState('');
@@ -149,7 +156,8 @@ export default function App() {
     lastFrame: draft.mode === 'FL2VA' ? media.last?.[0]?.absPath : undefined,
     audio: image ? undefined : draft.audioMode === 'custom' ? media.audio?.[0]?.absPath : draft.audioMode,
     sampler: draft.sampler,
-    steps: Number(draft.steps),
+    steps: Number(samplingSteps(draft)),
+    knots: draft.knots?.trim() ? draft.knots.trim() : undefined,
     cfg: Number(draft.cfg),
     seed: resolveRenderSeed(draft.seed, () => -1),
     quant: acceleration.quant,
@@ -157,6 +165,7 @@ export default function App() {
     stepCache: acceleration.stepCache,
     windowFrames,
     windowOverlap,
+    upscaler: acceleration.upscaler,
     vramBudget: acceleration.vramBudget ?? config?.defaultVramBudget ?? '16gb',
   };
 
@@ -183,6 +192,20 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function upscale(source: JobRecord, model: UpscalerModel) {
+    setError('');
+    setBusy(true);
+    try {
+      const { job } = await api.upscaleJob(source.id, {
+        upscaler: { model, quant: acceleration.upscaler?.quant ?? 'auto' },
+        vramBudget: request.vramBudget,
+      });
+      updateJob(job);
+      setSelected(job.id);
+    } catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
   async function cancel() {
     if (!active) return;
     setError('');
@@ -205,6 +228,20 @@ export default function App() {
     finally { setDeleteBusy(false); }
   }
 
+  async function shutdownServer() {
+    setShutdownBusy(true);
+    setShutdownError('');
+    try {
+      await api.shutdown();
+      setShutdownDone(true);
+      setShutdownOpen(false);
+    } catch (failure) {
+      setShutdownError(errorMessage(failure));
+    } finally {
+      setShutdownBusy(false);
+    }
+  }
+
   const needsModels = models && (!models.checkpoints.length || !models.videoVaes.length || !models.textEncoders.length);
 
   function openModelSetup() {
@@ -223,7 +260,11 @@ export default function App() {
         const result = await api.freeVram();
         return result.message === 'Tela is idle' ? 'Tela 当前空闲。'
           : health?.engineMode === 'mock' ? '演示显存已释放。' : '显存已释放。';
-      }} />
+      }}
+      onShutdown={() => { setShutdownError(''); setShutdownOpen(true); }} />
+    {shutdownDone && <div className="connection banner warning" role="status">
+      <span>Tela WebUI 后台进程已结束并释放显存。如需再次使用，请重新双击「启动 Tela WebUI.bat」。</span>
+    </div>}
     {connectionError && <div className="connection banner error" role="alert">
       <span>工作台加载失败。{connectionError}</span><button type="button" className="small" onClick={() => void refresh()}>重试</button>
     </div>}
@@ -250,7 +291,8 @@ export default function App() {
         }).catch(failure => setError(errorMessage(failure))); }}
         acceleration={{ ...acceleration, vramBudget: request.vramBudget }}
         setAcceleration={patch => setWorkbench(previous => ({ ...previous, acceleration: { ...previous.acceleration, ...patch } }))} />
-      <Composition draft={draft} update={patch => {
+      <Composition onFaceFix={setFaceSource} scene={currentScene(workbench)} onScene={scene => setWorkbench(previous => applyScene(previous, scene))}
+        draft={draft} update={patch => {
         setWorkbench(previous => {
           const nextDraft = { ...previous.draft, ...patch };
           return { ...previous, draft: { ...nextDraft, mp: clampMegapixelsForMode(nextDraft.mp, nextDraft.mode) } };
@@ -267,13 +309,17 @@ export default function App() {
         onUploadBusy={delta => setUploadCount(previous => previous + delta)} uploading={uploadCount > 0}
         ready={Boolean(config && health) && historyLoaded} active={Boolean(active)} busy={busy}
         error={error} onReset={resetWorkbench} onRender={() => void render()} onCancel={() => void cancel()} />
-      <Monitor {...dimensions} job={displayed} jobs={jobs} stream={displayStream} loaded={historyLoaded}
+      <Monitor onFaceFix={setFaceSource} {...dimensions} job={displayed} jobs={jobs} stream={displayStream} loaded={historyLoaded}
+        upscaling={busy}
         onSelect={setSelected}
         onReuseSeed={seed => setWorkbench(previous => ({
           ...previous, draft: { ...previous.draft, seed: String(seed), seedControl: 'fixed' },
         }))}
+        onUpscale={(source, model) => void upscale(source, model)}
         onDelete={job => { setDeleteError(''); setDeleting(job); }} />
     </div>
+    {faceSource && <FaceFixModal source={faceSource} request={request} onClose={()=>setFaceSource(undefined)}
+      onQueued={job=>{ updateJob(job); setSelected(job.id); setFaceSource(undefined); }} />}
     {setupOpen && config && <ModelSetupModal config={config} models={models} standaloneDir={standaloneDir}
       onClose={() => setSetupOpen(false)}
       onPathChanged={(next, scanned) => {
@@ -302,6 +348,18 @@ export default function App() {
         {deleteError && <p className="banner error" role="alert">{deleteError}</p>}
         <div className="dialog-actions"><button type="button" disabled={deleteBusy} onClick={() => setDeleting(undefined)}>保留记录</button>
           <button type="button" className="danger" disabled={deleteBusy} onClick={() => void deleteJob()}>{deleteBusy ? '正在删除…' : '删除记录'}</button></div>
+      </div>
+    </Modal>}
+    {shutdownOpen && <Modal title="结束 Tela WebUI 进程" onClose={() => { if (!shutdownBusy) setShutdownOpen(false); }}>
+      <div className="dialog-body stack">
+        <p>确认彻底关闭后台 Node 服务与常驻推理引擎并释放所有显存吗？{active ? '当前有正在进行的任务，关闭将会中止它。' : ''}</p>
+        {shutdownError && <p className="banner error" role="alert">{shutdownError}</p>}
+        <div className="dialog-actions">
+          <button type="button" disabled={shutdownBusy} onClick={() => setShutdownOpen(false)}>取消</button>
+          <button type="button" className="danger" disabled={shutdownBusy} onClick={() => void shutdownServer()}>
+            {shutdownBusy ? '正在关闭…' : '确认结束进程'}
+          </button>
+        </div>
       </div>
     </Modal>}
   </div>;

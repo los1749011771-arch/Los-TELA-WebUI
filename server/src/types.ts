@@ -36,14 +36,29 @@ export interface ScannedModels extends Record<ModelCategory, ModelAsset[]> {
   defaults: { video: ModelDefaults; image: ModelDefaults };
 }
 
-export type RenderMode = 'T2VA' | 'FL2VA' | 'Ref2VA' | 'H3-Image';
+export type RenderMode = 'T2VA' | 'FL2VA' | 'Ref2VA' | 'H3-Image' | 'Upscale';
 export const samplers = [
-  'lcm', 'euler', 'piflow', 'res_multistep', 'er_sde', 'euler_ancestral',
+  'lcm', 'euler', 'piflow', 'res_2s', 'res_multistep', 'er_sde', 'euler_ancestral',
   'dpmpp_2m', 'dpmpp_2m_sde', 'dpmpp_3m_sde',
 ] as const;
 export type SamplerType = (typeof samplers)[number];
 export type MediaKind = 'image' | 'video' | 'audio';
 export type QuantType = 'nvfp4' | 'nvfp4a8' | 'w4a8' | 'int8' | 'bf16';
+
+export const upscalerModels = ['relayvsr', 'relayvsr-x2', 'relayvsr-x4', 'seedvr2', 'seedvr2-7b'] as const;
+export type UpscalerModel = (typeof upscalerModels)[number];
+export type UpscalerQuant = 'auto' | 'int8' | 'bf16';
+export type UpscalerColorFix = 'lab' | 'wavelet' | 'adain' | 'off';
+
+export interface UpscalerOptions {
+  model: UpscalerModel | string;
+  scale?: number;
+  vae?: string;
+  quant?: UpscalerQuant;
+  detail?: number;
+  interval?: number;
+  colorFix?: UpscalerColorFix;
+}
 
 export interface RenderReference {
   absPath: string;
@@ -106,6 +121,7 @@ export interface RenderRequest {
   pixFmt?: 'yuv420p' | 'yuv444p';
   sampler?: SamplerType;
   steps?: number;
+  knots?: string;
   cfg?: number;
   vaeVideoDecQuant?: 'auto' | 'int8' | 'int8:bf16';
   quant?: 'auto' | QuantType | `dit=${QuantType}`;
@@ -114,6 +130,9 @@ export interface RenderRequest {
   vramBudget?: VramBudget;
   windowFrames?: number;
   windowOverlap?: number;
+  upscaler?: UpscalerOptions;
+  upscaleInput?: string;
+  swigluQuant?: 'on' | 'off';
 }
 
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -146,4 +165,9 @@ export interface DoctorResponse {
   modelCounts: Record<ModelCategory, number>;
   warnings: string[];
   error?: string;
+}
+
+export interface FaceBox { id: number; x: number; y: number; w: number; h: number }
+export interface FaceScan {
+  id: string; width: number; height: number; originalFrames: number; boxes: FaceBox[][]; hasAudio: boolean;
 }

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Layers3, Pencil, Search, Trash2 } from 'lucide-react';
-import type { LoraSelection, ModelDefaults, RefModAsset, RefModSelection, RenderRequest, ScannedModels } from '../api/client';
+import type { LoraSelection, ModelDefaults, RefModAsset, RefModSelection, RenderRequest, ScannedModels, UpscalerModel, UpscalerQuant } from '../api/client';
 import { localizeScanWarning } from '../lib/locale';
 import { resolveWindowPreset, windowPresets, type WindowPreset } from '../lib/math';
 import { clearFieldError, localizeInvalidField, Select, Segments } from './controls';
@@ -14,9 +14,23 @@ export const modelFields = [
   ['imageVae', 'imageVaes', '图像 VAE'],
 ] as const;
 
-export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap'> & {
+export type Acceleration = Pick<RenderRequest, 'quant' | 'vramBudget' | 'spark' | 'stepCache' | 'windowFrames' | 'windowOverlap' | 'upscaler'> & {
   windowPreset?: WindowPreset;
 };
+
+const upscalerOptions: { value: '' | UpscalerModel; label: string }[] = [
+  { value: '', label: '关闭' },
+  { value: 'relayvsr', label: 'RelayVSR (2x 默认)' },
+  { value: 'relayvsr-x2', label: 'RelayVSR x2' },
+  { value: 'relayvsr-x4', label: 'RelayVSR x4' },
+  { value: 'seedvr2', label: 'SeedVR2 (2x)' },
+  { value: 'seedvr2-7b', label: 'SeedVR2 7B Sharp' },
+];
+const upscalerQuantOptions: { value: UpscalerQuant; label: string }[] = [
+  { value: 'auto', label: '自动 (默认 INT8)' },
+  { value: 'int8', label: 'int8' },
+  { value: 'bf16', label: 'bf16' },
+];
 
 const windowPresetLabels: Record<WindowPreset, string> = {
   auto: '引擎自动',
@@ -208,6 +222,12 @@ export function ModelRail({ models, image, frames, selection, setModel, loras, s
           <div className="fields two">
             <Select label="Spark 稀疏加速" value={acceleration.spark ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'on', label: '开启' }]} onChange={spark => setAcceleration({ spark })} />
             <Select label="步间缓存" value={acceleration.stepCache ?? 'off'} options={[{ value: 'off', label: '关闭' }, { value: 'reuse', label: 'reuse 复用' }, 'tea', 'taylor']} onChange={stepCache => setAcceleration({ stepCache })} />
+          </div>
+          <div className="fields two">
+            <Select label="链式原生超分" value={(acceleration.upscaler?.model as '' | UpscalerModel) ?? ''} options={upscalerOptions}
+              onChange={model => setAcceleration({ upscaler: model ? { model, quant: acceleration.upscaler?.quant ?? 'auto' } : undefined })} />
+            {acceleration.upscaler && <Select label="超分量化" value={acceleration.upscaler.quant ?? 'auto'} options={upscalerQuantOptions}
+              onChange={quant => setAcceleration({ upscaler: { ...acceleration.upscaler!, quant } })} />}
           </div>
           <fieldset onInvalidCapture={localizeInvalidField} onInput={event => {
             clearFieldError(event);

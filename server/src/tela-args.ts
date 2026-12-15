@@ -1,6 +1,6 @@
 import { extname, isAbsolute } from 'node:path';
 import { InputError, isObject, vramBudgets } from './config.js';
-import { samplers, type Config, type LoraSelection, type MaskOptions, type MediaKind, type RefModSelection, type RenderReference, type RenderRequest, type StoryboardShot } from './types.js';
+import { samplers, upscalerModels, type Config, type LoraSelection, type MaskOptions, type MediaKind, type RefModSelection, type RenderReference, type RenderRequest, type StoryboardShot, type UpscalerOptions } from './types.js';
 
 const mediaExtensions: Record<string, MediaKind> = {
   '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image', '.bmp': 'image',
@@ -114,14 +114,66 @@ function parseRefmod(value: unknown): RefModSelection {
   };
 }
 
+export function parseUpscaler(value: unknown): UpscalerOptions {
+  if (!isObject(value)) throw new InputError('Invalid upscaler options');
+  const rawModel = string(value.model, 'upscaler model').trim();
+  if (!rawModel) throw new InputError('Upscaler model is required');
+  const preset = upscalerModels.find(entry => entry === rawModel);
+  if (!preset) {
+    const absPath = absolute(rawModel, 'upscaler model');
+    if (extname(absPath).toLowerCase() !== '.safetensors') {
+      throw new InputError('Custom upscaler checkpoint must be a .safetensors file');
+    }
+  }
+  const upscaler: UpscalerOptions = { model: preset ?? rawModel };
+  if (value.scale !== undefined) upscaler.scale = number(value.scale, 'upscaler scale', 1, 8);
+  if (value.vae !== undefined) {
+    const vaePath = absolute(value.vae, 'upscaler vae');
+    if (extname(vaePath).toLowerCase() !== '.safetensors') {
+      throw new InputError('Custom upscaler VAE must be a .safetensors file');
+    }
+    upscaler.vae = vaePath;
+  }
+  if (value.quant !== undefined) upscaler.quant = choice(value.quant, 'upscaler quant', ['auto', 'int8', 'bf16']);
+  if (value.detail !== undefined) upscaler.detail = number(value.detail, 'upscaler detail', 0, 1, false);
+  if (value.interval !== undefined) upscaler.interval = number(value.interval, 'upscaler interval', 1);
+  if (value.colorFix !== undefined) upscaler.colorFix = choice(value.colorFix, 'upscaler colorFix', ['lab', 'wavelet', 'adain', 'off']);
+  return upscaler;
+}
+
+export function buildUpscalerArg(upscaler: UpscalerOptions): string {
+  const parts = [upscaler.model];
+  if (upscaler.scale !== undefined) parts.push(`x${upscaler.scale}`);
+  if (upscaler.vae) parts.push(`vae=${upscaler.vae}`);
+  if (upscaler.quant && upscaler.quant !== 'auto') parts.push(`quant=${upscaler.quant}`);
+  if (upscaler.detail !== undefined) parts.push(`detail=${upscaler.detail}`);
+  if (upscaler.interval !== undefined) parts.push(`interval=${upscaler.interval}`);
+  if (upscaler.colorFix !== undefined) parts.push(`color-fix=${upscaler.colorFix}`);
+  return parts.join(':');
+}
+
 export function validateRenderRequest(value: unknown): RenderRequest {
   if (!isObject(value)) throw new InputError('Render request must be an object');
-  const mode = choice(value.mode, 'mode', ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image']);
-  const prompt = string(value.prompt, 'prompt');
+  const mode = choice(value.mode, 'mode', ['T2VA', 'FL2VA', 'Ref2VA', 'H3-Image', 'Upscale']);
+  const prompt = value.prompt === undefined && mode === 'Upscale' ? '' : string(value.prompt, 'prompt');
   const shots = list(value.shots, 'shots', parseShot);
   if (shots && shots.length > 32) throw new InputError('A storyboard supports at most 32 shots');
-  if (mode === 'H3-Image' && shots !== undefined) throw new InputError('H3-Image does not support shots');
-  if (!prompt.trim() && !shots?.length) throw new InputError('Prompt is required');
+  if ((mode === 'H3-Image' || mode === 'Upscale') && shots !== undefined) throw new InputError(`${mode} does not support shots`);
+  if (mode !== 'Upscale' && !prompt.trim() && !shots?.length) throw new InputError('Prompt is required');
+
+  if (mode === 'Upscale') {
+    const upscaleInput = visualPath(value.upscaleInput, 'upscaleInput', false);
+    const upscaler = parseUpscaler(value.upscaler);
+    const width = value.width === undefined ? 32 : number(value.width, 'width', 1);
+    const height = value.height === undefined ? 32 : number(value.height, 'height', 1);
+    const frames = value.frames === undefined ? (mediaKind(upscaleInput) === 'image' ? 1 : 5) : number(value.frames, 'frames', 1);
+    const request: RenderRequest = { mode, prompt, width, height, frames, upscaleInput, upscaler };
+    if (value.crf !== undefined) request.crf = number(value.crf, 'crf', 0, 51);
+    if (value.pixFmt !== undefined) request.pixFmt = choice(value.pixFmt, 'pixFmt', ['yuv420p', 'yuv444p']);
+    if (value.vramBudget !== undefined) request.vramBudget = choice(value.vramBudget, 'vramBudget', vramBudgets);
+    return request;
+  }
+
   const width = number(value.width, 'width', 32);
   const height = number(value.height, 'height', 32);
   if (width % 32 || height % 32) throw new InputError('Width and height must be multiples of 32');
@@ -173,6 +225,10 @@ export function validateRenderRequest(value: unknown): RenderRequest {
   }
   if (value.seed !== undefined) request.seed = number(value.seed, 'seed', -1);
   if (value.steps !== undefined) request.steps = number(value.steps, 'steps', 1);
+  if (value.knots !== undefined) {
+    const knots = parseKnots(value.knots);
+    if (knots) request.knots = knots;
+  }
   if (value.cfg !== undefined) request.cfg = number(value.cfg, 'cfg', 0, Infinity, false);
   if (value.crf !== undefined) request.crf = number(value.crf, 'crf', 0, 51);
   if (value.windowFrames !== undefined) request.windowFrames = number(value.windowFrames, 'windowFrames', 0);
@@ -186,14 +242,41 @@ export function validateRenderRequest(value: unknown): RenderRequest {
   if (value.quant !== undefined) {
     request.quant = normalizeQuant(value.quant);
   }
+  if (value.upscaler !== undefined) request.upscaler = parseUpscaler(value.upscaler);
+  if (value.swigluQuant !== undefined) request.swigluQuant = choice(value.swigluQuant, 'swigluQuant', ['on', 'off']);
   return request;
 }
 
 export interface RenderFiles {
   outputPath: string;
-  promptFile: string;
+  promptFile?: string;
   negativePromptFile?: string;
   shotsFile?: string;
+}
+
+export function parseKnots(value: unknown): string | undefined {
+  const raw = string(value, 'knots').trim();
+  if (!raw) return undefined;
+  const parts = raw.split(/[,\s]+/).filter(Boolean);
+  if (parts.length < 2) throw new InputError('Knots must contain at least 2 numbers');
+  const numbers = parts.map(part => {
+    const parsed = Number(part);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+      throw new InputError('Knots must be numbers between 0 and 1');
+    }
+    return parsed;
+  });
+  for (let i = 1; i < numbers.length; i++) {
+    const prev = numbers[i - 1]!;
+    const curr = numbers[i]!;
+    if (curr >= prev) {
+      throw new InputError('Knots must be strictly decreasing and end with 0');
+    }
+  }
+  if (numbers[numbers.length - 1] !== 0) {
+    throw new InputError('Knots must be strictly decreasing and end with 0');
+  }
+  return parts.join(',');
 }
 
 export function validateVaeVideoDecQuant(value: unknown) {
@@ -217,13 +300,30 @@ export function buildLoraArgs(loras: RenderRequest['loras']): string[] {
 
 export function buildRenderArgs(value: unknown, config: Config, files: RenderFiles): string[] {
   const request = validateRenderRequest(value);
+  if (request.mode === 'Upscale') {
+    const args = [
+      'render', '--models', config.modelsDir, '--preview', 'on',
+      '-i', request.upscaleInput!, '--upscaler', buildUpscalerArg(request.upscaler!),
+      '--vram-budget', request.vramBudget ?? config.defaultVramBudget,
+      '-o', files.outputPath,
+    ];
+    if (mediaKind(request.upscaleInput!) !== 'image') {
+      args.push('--crf', String(request.crf ?? 18));
+      if (request.pixFmt) args.push('--pix-fmt', request.pixFmt);
+    }
+    return args;
+  }
   const args = [
     'render', '--models', config.modelsDir, '--preview', 'on',
-    '--prompt', `@${files.promptFile}`, '--size', `${request.width}x${request.height}`,
+    '--size', `${request.width}x${request.height}`,
     '--frames', String(request.frames), '--seed', String(request.seed ?? -1),
     '--vram-budget', request.vramBudget ?? config.defaultVramBudget,
     '--crf', String(request.crf ?? 18), '-o', files.outputPath,
   ];
+  if (!request.shots?.length) {
+    if (!files.promptFile) throw new Error('Prompt file is required');
+    args.push('--prompt', `@${files.promptFile}`);
+  }
   if (request.negativePrompt) {
     if (!files.negativePromptFile) throw new Error('Negative prompt file is required');
     args.push('--prompt-neg', `@${files.negativePromptFile}`);
@@ -232,7 +332,10 @@ export function buildRenderArgs(value: unknown, config: Config, files: RenderFil
     checkpoint: request.checkpoint, 'text-encoder': request.textEncoder,
     'video-vae': request.videoVae, 'audio-vae': request.audioVae, 'image-vae': request.imageVae,
     'first-frame': request.firstFrame, 'last-frame': request.lastFrame, audio: request.audio,
-    'pix-fmt': request.pixFmt, sampler: request.sampler, steps: request.steps, cfg: request.cfg,
+    'pix-fmt': request.pixFmt, sampler: request.sampler,
+    steps: request.knots ? undefined : request.steps,
+    knots: request.knots,
+    cfg: request.cfg,
     spark: request.spark, 'step-cache': request.stepCache,
     'window-frames': request.windowFrames, 'window-overlap': request.windowOverlap,
   };
@@ -254,6 +357,8 @@ export function buildRenderArgs(value: unknown, config: Config, files: RenderFil
     args.push('--refmod', refmod.strength === undefined && refmod.copies === undefined ? refmod.absPath
       : `${refmod.absPath}:${refmod.strength ?? 1}${refmod.copies === undefined ? '' : `:${refmod.copies}`}`);
   }
+  if (request.upscaler) args.push('--upscaler', buildUpscalerArg(request.upscaler));
+  if (request.swigluQuant) args.push('--swiglu-quant', request.swigluQuant);
   for (const ref of request.refs ?? []) args.push('--ref', ref.size ? `${ref.absPath}:${ref.size}` : ref.absPath);
   args.push(...buildLoraArgs(request.loras));
   return args;

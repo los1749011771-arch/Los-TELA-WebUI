@@ -1,4 +1,4 @@
-import { samplers, type LoraSelection, type MediaKind, type ModelDefaults, type RefModSelection, type UploadedMedia } from '../api/client';
+import { samplers, upscalerModels, type LoraSelection, type MediaKind, type ModelDefaults, type RefModSelection, type UploadedMedia } from '../api/client';
 import type { Draft, Media, MediaSlot } from '../components/Composition';
 import type { Acceleration } from '../components/ModelRail';
 import { alignFrames, aspects, clampMegapixelsForMode, megapixelsForMode, resolveRenderSeed, seedControls, windowPresets } from './math';
@@ -62,6 +62,9 @@ function loadDraft(value: unknown, fallback: Draft): Draft {
     const value = numericInput(draft[key], 0) ?? fallback[key];
     if (value !== undefined && Number(value) <= 512) loaded[key] = value;
   }
+  if (draft.customScene === true) loaded.customScene = true;
+  const knots = string(draft.knots) ?? fallback.knots;
+  if (knots !== undefined) loaded.knots = knots;
   const denoise = numericInput(draft.denoise, 0, false) ?? fallback.denoise;
   if (denoise !== undefined && Number(denoise) <= 1) loaded.denoise = denoise;
   for (const key of ['maskInvert', 'facefix', 'shotsEnabled'] as const) {
@@ -171,6 +174,14 @@ function loadAcceleration(value: unknown, fallback: Acceleration): Acceleration 
     (integer(stored.windowFrames, 0) || integer(stored.windowOverlap, 0));
   acceleration.windowPreset = choice(stored.windowPreset, windowPresets) ??
     (legacyCustom ? 'custom' : fallback.windowPreset ?? 'auto');
+  const upscaler = record(stored.upscaler);
+  const upModel = choice(upscaler.model, upscalerModels);
+  if (upModel !== undefined) {
+    acceleration.upscaler = {
+      model: upModel,
+      quant: choice(upscaler.quant, ['auto', 'int8', 'bf16']) ?? 'auto',
+    };
+  }
   return acceleration;
 }
 

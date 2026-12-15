@@ -12,9 +12,10 @@ from typing import Any
 
 MODES = ["T2VA", "FL2VA", "Ref2VA", "H3-Image"]
 SAMPLERS = [
-    "lcm", "euler", "piflow", "res_multistep", "er_sde", "euler_ancestral",
+    "lcm", "euler", "piflow", "res_2s", "res_multistep", "er_sde", "euler_ancestral",
     "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde",
 ]
+UPSCALERS = ["关闭", "relayvsr", "relayvsr-x2", "relayvsr-x4", "seedvr2", "seedvr2-7b"]
 QUANTS = ["auto", "nvfp4", "nvfp4a8", "w4a8", "int8", "bf16"]
 VRAM_BUDGETS = ["auto", "6gb", "8gb", "12gb", "16gb", "24gb"]
 STEP_CACHES = ["off", "reuse", "tea", "taylor"]
@@ -351,6 +352,9 @@ def build_render_request(values: dict) -> dict:
     for key in ("checkpoint", "textEncoder", "videoVae", "audioVae", "imageVae", "quant", "stepCache", "vramBudget"):
         if model.get(key):
             request[key] = model[key]
+    upscaler = model.get("upscaler")
+    if upscaler and upscaler != "关闭":
+        request["upscaler"] = {"model": upscaler}
 
     window_frames, window_overlap = resolve_window_preset(
         model.get("windowPreset", "auto"), frames,

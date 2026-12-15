@@ -204,15 +204,19 @@ class TelaWebUIModels(io.ComfyNode):
                 ),
                 io.Combo.Input("vae_video_dec_quant", display_name="视频VAE解码量化", advanced=True, options=["auto", "int8", "int8:bf16"], default="int8",
                                tooltip="降低视频VAE解码显存占用；RTX 50 / sm_120 禁用 int4"),
+                io.Combo.Input("upscaler", display_name="原生超分", advanced=True, options=tela.UPSCALERS, default="关闭",
+                               tooltip="v0.5.19 原生 RelayVSR/SeedVR2 超分；开启后出片完自动硬卸载显存并执行超分"),
             ],
             outputs=[TelaModel.Output(display_name="模型")],
         )
 
     @classmethod
     def execute(cls, checkpoint, text_encoder, video_vae, audio_vae, image_vae,
-                quant, spark, step_cache, vram_budget, window_preset, vae_video_dec_quant="auto"):
+                quant, spark, step_cache, vram_budget, window_preset, vae_video_dec_quant="auto", upscaler="关闭"):
         model = {"checkpointLabel": checkpoint, "textEncoderLabel": text_encoder,
                  "videoVaeLabel": video_vae, "audioVaeLabel": audio_vae, "imageVaeLabel": image_vae}
+        if upscaler and upscaler != "关闭":
+            model["upscaler"] = upscaler
         if vae_video_dec_quant != "auto":
             model["vaeVideoDecQuant"] = vae_video_dec_quant
         if quant != "auto":

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { dataDir, errorMessage, hasCode, isObject, readJson, writeJson } from './config.js';
 import { runRender } from './runner.js';
 import { writableStoragePath } from './storage.js';
-import { validateRenderRequest } from './tela-args.js';
+import { mediaKind, validateRenderRequest } from './tela-args.js';
 import type { Config, JobRecord, SseEvent } from './types.js';
 
 export function isTerminal(job: JobRecord): boolean {
@@ -141,7 +141,9 @@ export class JobQueue {
   async enqueue(value: unknown, config: Config): Promise<JobRecord> {
     const request = validateRenderRequest(value);
     const id = randomUUID();
-    const outputFilename = `${id}.${request.mode === 'H3-Image' ? 'png' : 'mp4'}`;
+    const isImage = request.mode === 'H3-Image' ||
+      (request.mode === 'Upscale' && Boolean(request.upscaleInput) && mediaKind(request.upscaleInput!) === 'image');
+    const outputFilename = `${id}.${isImage ? 'png' : 'mp4'}`;
     const outputPath = await writableStoragePath(join(config.outputsDir, outputFilename), config);
     const job: JobRecord = {
       id, request, status: 'queued', progress: 0, createdAt: new Date().toISOString(),

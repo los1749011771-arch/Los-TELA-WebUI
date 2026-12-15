@@ -3,6 +3,7 @@ const stages: Record<string, string> = {
   'text-encoder': '编码提示词', 'Encoding prompt': '编码提示词',
   'Preparing diffusion': '准备扩散采样',
   'vae-decode': '解码输出', 'Decoding output': '解码输出',
+  'Upscaling output': '正在超分放大',
   mux: '写入成片', 'Writing output': '写入成片',
   'Starting shot': '准备开始', 'Concatenating shots': '拼接最终视频',
 };
@@ -63,6 +64,11 @@ const messages: Record<string, string> = {
   'RefMod not found': '未找到该 RefMod。',
   'RefMod description must use ASCII characters only': '描述仅支持英文 ASCII 字符，请改用英文或留空。',
   'RefMod requires at least one reference': '请至少添加一项参考素材。',
+  'Only completed jobs can be upscaled': '只能对已完成的成片执行超分。',
+  'Source output file is missing': '原成片文件不存在，无法超分。',
+  'Knots must contain at least 2 numbers': '自定义 Sigma 至少需要 2 个数值（对应 1 步以上）。',
+  'Knots must be numbers between 0 and 1': '自定义 Sigma 数值必须在 0 到 1 之间。',
+  'Knots must be strictly decreasing and end with 0': '自定义 Sigma 必须严格递减且最后一个数值为 0。',
 };
 
 export function localizeError(error: unknown, fallback = '操作失败，请重试。'): string {
